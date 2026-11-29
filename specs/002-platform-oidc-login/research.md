@@ -1,0 +1,71 @@
+# Research: 平台管理后台登录与退出
+
+每项按"决定 / 理由 / 备选"记录。无遗留 NEEDS CLARIFICATION；R7 有一项需在 Keycloak 侧确认（不阻塞设计）。
+
+## R1 架构：platform-web 是 BFF，platform-service 是业务服务
+
+- **决定**：
+  - platform-web（Next.js）的服务端部分是 OIDC 机密客户端：处理登录、回调、会话、续期、退出；令牌（access、refresh、id）只存在服务端；浏览器只持有 `HttpOnly; Secure; SameSite=Lax` 会话 cookie。
+  - platform-service 是 OAuth 2.0 资源服务器：只校验 `Authorization: Bearer` 令牌并提供业务接口；无状态，无登录页、无会话、无 cookie、无 CSRF。
+  - 浏览器只访问 platform-web；platform-web 在服务端用用户的访问令牌调用 platform-service（令牌代理，token relay）。platform-service 仅在内网可达。
+- **理由**：满足 FR-011（令牌不可被页面脚本读取）；职责清晰：身份与会话归 BFF，业务归业务服务，后续每个管理功能只在 service 加端点、在 web 加页面；与 OAuth 2.0 for Browser-Based Apps 的 BFF 推荐一致。
+- **备选**：SPA 直连 service 并自持令牌（XSS 可窃取令牌）、service 自己做 BFF（用户已明确不选）——不选。
+
+## R2 platform-web 技术栈：Next.js（App Router）
+
+- **决定**：TypeScript + Next.js 15 + React 19 + Tailwind CSS 4 + shadcn/ui；OIDC 用 `openid-client`；服务端模块 `import "server-only"`；Jest + RTL + MSW + Playwright + axe。
+- **理由**：BFF 与界面合一，同一进程内完成"页面渲染 + 登录协议 + 调 service"，部署简单；服务端渲染在未登录时可直接在服务端 302 到登录（FR-001），无需先加载页面；与仓库另一分支已用过的 platform-web 技术栈一致（Next.js 15 + shadcn/ui + Jest）。
+- **备选**：Vite SPA + 单独 BFF 进程（多一个进程）；Auth.js（会话默认存加密 cookie，令牌较大时分片，退出与"续期被拒即作废会话"需绕开其默认行为，反而更绕）——不选。
+
+## R3 platform-service 技术栈
+
+- **决定**：Java 21 + Spring Boot 4.1 + Spring Security 7 `oauth2-resource-server`，Maven，Spotless、JaCoCo、ArchUnit；与 `auth/` 同栈。
+- **理由**：资源服务器校验（签名、`iss`、`exp`、自定义 `azp` 断言）是 Spring 的标准能力，几乎不需要手写；团队与 CI 复用现有 Java 约定。
+- **备选**：Node 业务服务——引入第二种服务端栈，不选。
+
+## R4 会话存储（platform-web）：进程内存
+
+- **决定**：会话放在 platform-web 服务进程内存，以不透明随机 id 为 cookie 值；单实例部署；读写封装在一个窄接口后面，将来换 Redis 只改实现。
+- **理由**：管理后台低并发；不引入数据库与缓存可显著减少本期部署（YAGNI）。令牌较大，放加密 cookie 会超出 4KB 限制。
+- **代价**：platform-web 重启后所有人需重新登录；不支持多实例负载（需粘性会话或共享存储）。写入 AGENTS.md 与 quickstart"已知限制"。
+- **备选**：Redis / 数据库会话（本期过重）；加密 cookie 存令牌（体积与撤销问题）——不选。
+
+## R5 登录状态与 Keycloak 状态的同步（FR-010、US3）
+
+- **决定**：
+  - 空闲 30 分钟、绝对 8 小时由 platform-web 会话执行；每次受保护页面请求或 `/api/*` 请求计为活动并重置空闲计时，创建时间不变（SC-010）。
+  - 每次调用 platform-service 前，若访问令牌已过期（或将在 30 秒内过期），用 refresh token 向 Keycloak 续期；续期被拒（`invalid_grant`）即作废会话，页面请求 302 到登录，API 请求返回 401。
+  - platform-service 对令牌过期或无效返回 401，platform-web 视为"需要重新登录"。
+- **限制**：发现 Keycloak 侧会话结束/用户被禁用的延迟最长为访问令牌有效期（Keycloak 默认 1 分钟，可由 Keycloak 管理员调整），此期间已渲染的页面仍可见；可接受。
+- **备选**：Keycloak back-channel logout（实时，但要额外端点与 Keycloak 配置）——作为后续增强。
+
+## R6 CSRF 与 returnTo 安全（platform-web）
+
+- **决定**：
+  - 会话 cookie `SameSite=Lax`；所有会改变状态的请求（退出）使用 POST，并校验 `Origin`/`Sec-Fetch-Site` 为同源，同时要求自定义头（双保险）；GET 请求绝不改变状态。
+  - returnTo：只接受以单个 `/` 开头的站内相对路径；拒绝 `//`、带协议或主机的值；不合法时回落到 `/`。
+  - 退出后回跳（FR-015）：`post_logout_redirect_uri` 固定为配置值，不接受请求参数。
+- **理由**：防开放重定向与跨站请求伪造；platform-service 因为只收 Bearer 令牌且不依赖 cookie，天然没有 CSRF 面。
+
+## R7 Keycloak 客户端与令牌受众（需运维确认）
+
+- **决定**：
+  - 客户端 `s2u2m-platform`（`master` realm）配置为**机密客户端**（Client authentication 开启，取 secret）、授权码流程、PKCE S256；Valid redirect URIs：`{PLATFORM_BASE_URL}/auth/callback`；Valid post logout redirect URIs：`{PLATFORM_BASE_URL}/`；本地开发再登记 `http://localhost:3000/...` 同样两条。
+  - platform-service 校验：签名（issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/master`、`exp`/`nbf`，以及自定义断言 `azp` = `s2u2m-platform`（令牌确由 Platform 的客户端申请，满足"颁发给 Platform"）。
+- **待确认**：`s2u2m-platform` 现在是否是机密客户端、有无 secret；secret 只写部署环境变量 `PLATFORM_OIDC_CLIENT_SECRET`。
+- **备选**：在 Keycloak 加 audience mapper，令牌 `aud` 含 `s2u2m-platform-service` 再校验 `aud`（更标准，将来多个客户端调用 service 时推荐；本期需要 Keycloak 额外配置，先用 `azp`）。
+- **风险提示**：realm 为 `master`（Keycloak 管理 realm），见 spec Assumptions；后续建议换独立 realm 或启用角色检查。
+
+## R8 用户展示信息的来源
+
+- **决定**：platform-web 不自己解析令牌取用户信息，而是调用 platform-service `GET /api/v1/me`，由 service 从已校验的访问令牌 claim 得到 `sub`、`preferred_username`、`name`、`email`，派生 `displayName`（`name` → `preferred_username` 兜底）与头像首字（FR-008、边界"名字缺失"）。ID token 只用于退出时的 `id_token_hint`。
+- **理由**：用户视图的规则只在 service 一处，后续换角色等信息也在此扩展；令牌不会出现在任何响应里。
+- **备选**：BFF 自己读 ID token——规则会在 web 和 service 各有一份，不选。
+
+## R9 测试策略
+
+- **决定**：
+  - platform-web：服务端模块（会话空闲/绝对期、续期、returnTo、退出、Origin 校验）用 Jest 单元测试，Keycloak 与 platform-service 用 MSW 模拟；组件用 RTL；Playwright 在真实 Keycloak 容器（realm 导入 + 测试用户）+ 真实 platform-service 上跑"登录 → 首页 → 退出 → 重新登录需凭据"，三种桌面宽度 + axe。
+  - platform-service：用本地 JWKS 签发测试令牌，覆盖合法、过期、错误 `iss`、错误 `azp`、签名错误、缺失令牌；验证 401 的 RFC 9457 输出；日志不含令牌。
+  - 覆盖率：两个子项目均 ≥ 90%（行覆盖率）。
+- **理由**：测试先行；既有快速单元测试，又有一次真实调用链验证，避免"只在模拟里通过"。

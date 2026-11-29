@@ -14,8 +14,8 @@
 
 本期交付平台管理后台（Platform）的第一个可用切片：**管理员能登录、看到首页、退出**。Platform 由两部分组成，均放在仓库根目录的 `platform/` 下：
 
-- **platform-web**：管理后台的浏览器界面（登录页、首页、退出）。
-- **platform-service**：管理后台的服务端，负责与身份提供方（Keycloak）完成登录协议、维护登录状态、向界面提供"当前用户"信息。
+- **platform-web**：管理后台的 Web 应用，同时是它自己的 BFF（Backend For Frontend）：提供浏览器界面（登录页、首页、退出），并在服务端与身份提供方（Keycloak）完成登录协议、维护登录状态、代表用户调用 platform-service。浏览器只与 platform-web 通信。
+- **platform-service**：管理后台的业务服务，只接受 Keycloak 签发的合法令牌，对 platform-web 提供业务接口（本期仅"当前用户"），不处理登录页、会话和退出。
 
 身份由现有的 Keycloak 实例（`https://oidc.s2u2m.com/`）统一提供，Platform 不保存、不校验用户密码，用户凭据只在 Keycloak 的登录页输入。
 
@@ -127,7 +127,7 @@
 **当前用户与登录状态**
 
 - **FR-008**：系统 MUST 向界面提供"当前登录用户"的展示信息（名字、邮箱或用户名兜底、头像首字），用于顶栏头像与欢迎语。
-- **FR-009**：系统 MUST 对所有需要登录的服务端接口检查登录状态；未登录或已失效时返回"需要登录"的明确结果，界面据此引导重新登录。
+- **FR-009**：系统 MUST 对所有需要登录的服务端接口检查登录状态；未登录或已失效时返回"需要登录"的明确结果，界面据此引导重新登录。platform-service 的每个业务接口 MUST 只接受 Keycloak 签发、未过期、颁发给 Platform 的合法令牌，其余一律拒绝。
 - **FR-010**：系统 MUST 在登录状态失效（过期、被 Keycloak 端结束、用户被禁用）后不再允许访问受保护内容，并引导重新登录。
 - **FR-011**：系统 MUST 保证登录状态在浏览器端不能被页面脚本读取或在其他站点的请求中被滥用（即防窃取与防跨站请求伪造）。
 
@@ -177,7 +177,7 @@
 - 风险提示：`master` 是 Keycloak 自带的管理 realm，其中的账号通常是 Keycloak 管理员。结合"任何 realm 用户可进入"的决定，意味着 master realm 中所有账号都能进入 Platform，且 Platform 的用户与 Keycloak 管理员账号混在一起。本期按用户指定使用 master；后续建议改用独立 realm，或启用角色检查。
 - 客户端登记（回跳地址、退出后回跳地址）由运维在 Keycloak 侧完成，本期给出需要登记的值与步骤。
 - 本期**任何**能在该 realm 成功登录的用户都视为管理员并可进入后台（已确认，见 Clarifications）；基于角色/分组限制谁能进入后台，放在后续特性中（因此本期不实现"无权限"页）。因此应通过 Keycloak 侧只给确需进入后台的人开账号来控制范围。
-- Platform 采用服务端维护登录状态的方式：浏览器只持有一个不可被脚本读取的会话凭据，令牌保存在 platform-service，不暴露给 platform-web 的页面脚本。这是为满足 FR-011 的默认设计，具体机制在 plan 阶段确定。
+- Platform 采用服务端维护登录状态的方式：浏览器只持有一个不可被脚本读取的会话凭据，令牌保存在 platform-web 的服务端部分，不暴露给浏览器页面脚本，也不经浏览器直接调用 platform-service。这是为满足 FR-011 的设计，已按"platform-web 即 BFF、platform-service 是业务服务"确定。
 - 与本仓库已有的 `auth/`（自研 OAuth2 授权服务器，见 `docs/achieve-specs/auth.md`）无依赖关系：Platform 对接的是 Keycloak，不使用 `auth/`。两者是否长期并存不属于本期范围。
 - 登录页本身由 Keycloak 提供，其外观、语言与验证（含可能启用的多因素认证、找回密码）由 Keycloak 配置决定；Platform 的"登录页"只是进入 Keycloak 前的入口与错误提示页。
 - 界面文案以简体中文为主，术语保留英文；本期不做多语言切换。
