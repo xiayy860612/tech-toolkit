@@ -2,17 +2,12 @@
 import { Bell, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "./current-user";
+import { UserMenu, type MenuUser } from "./user-menu";
 
-export interface TopbarUser {
-  displayName?: string;
-  username?: string;
-  initial?: string;
-}
+export type TopbarUser = MenuUser;
 
-/** 顶栏：搜索框、通知、头像 + 用户名（用户菜单与退出在后续故事补） */
+/** 顶栏：搜索框、通知、头像 + 用户名 */
 export function Topbar({ user }: { user: TopbarUser | null }) {
-  const name = user?.displayName || user?.username || "";
-  const initial = user?.initial || Array.from(name)[0]?.toUpperCase() || "?";
   return (
     <header className="flex h-16 shrink-0 items-center gap-4 border-b border-border bg-surface px-6">
       <div className="relative min-w-0 max-w-md flex-1">
@@ -28,15 +23,7 @@ export function Topbar({ user }: { user: TopbarUser | null }) {
         <Button variant="ghost" size="icon" aria-label="通知">
           <Bell aria-hidden className="size-5" />
         </Button>
-        <div className="flex items-center gap-2">
-          <span
-            data-testid="avatar"
-            className="flex size-9 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white"
-          >
-            {initial}
-          </span>
-          {name && <span className="text-sm font-medium">{name}</span>}
-        </div>
+        <UserMenu user={user} />
       </div>
     </header>
   );

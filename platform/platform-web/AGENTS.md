@@ -54,7 +54,7 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 ## 已知限制
 
 - 会话存放在进程内存、仅支持单实例；重启后所有人需重新登录（research R4）。换共享存储只需实现 `SessionStore`。
-- 本阶段（US1）未实现：退出登录、空闲/绝对期强制与令牌续期、E2E。
+- 本阶段（US1+US2）未实现：空闲/绝对期强制与令牌续期、E2E。
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
 - Keycloak 侧会话结束的发现延迟、`master` realm 与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 

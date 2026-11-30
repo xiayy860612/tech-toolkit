@@ -121,16 +121,16 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 ### Tests for User Story 2（先写，确认失败）⚠️
 
-- [ ] T047 [P] [US2] `W/tests/unit/logout.test.ts`：`POST /auth/logout` 要求同源（`Origin`/`Sec-Fetch-Site`）与 `X-Requested-With: platform-web`，否则 403 `csrf_failed`；成功→会话销毁、cookie 清除、返回 `redirectUrl`（含 `id_token_hint` 与**固定配置的** `post_logout_redirect_uri`，忽略任何请求参数）；未登录→200 且 `redirectUrl` 为 `/login`（幂等）；记录 `logout`
-- [ ] T048 [P] [US2] 组件测试 `W/src/components/shell/__tests__/user-menu.test.tsx`、`logout-dialog.test.tsx`：头像菜单含"个人资料""退出登录"；点"退出登录"出现确认框；"取消"关闭且仍登录；"确认退出"调用退出并整页跳转到 `redirectUrl`；键盘可操作、对话框有标签；退出请求返回 403/503 或网络失败时，对话框内显示"退出失败，请重试"并保留登录状态（FR-012、FR-018、FR-007）
+- [X] T047 [P] [US2] `W/tests/unit/logout.test.ts`：`POST /auth/logout` 要求同源（`Origin`/`Sec-Fetch-Site`）与 `X-Requested-With: platform-web`，否则 403 `csrf_failed`；成功→会话销毁、cookie 清除、返回 `redirectUrl`（含 `id_token_hint` 与**固定配置的** `post_logout_redirect_uri`，忽略任何请求参数）；未登录→200 且 `redirectUrl` 为 `/login`（幂等）；记录 `logout`
+- [X] T048 [P] [US2] 组件测试 `W/src/components/shell/__tests__/user-menu.test.tsx`、`logout-dialog.test.tsx`：头像菜单含"个人资料""退出登录"；点"退出登录"出现确认框；"取消"关闭且仍登录；"确认退出"调用退出并整页跳转到 `redirectUrl`；键盘可操作、对话框有标签；退出请求返回 403/503 或网络失败时，对话框内显示"退出失败，请重试"并保留登录状态（FR-012、FR-018、FR-007）
 - [ ] T049 [P] [US2] `W/e2e/logout.spec.ts`：真实 Keycloak，确认退出后回到入口、后退与直接访问 `/` 均被引导登录、再次登录需重新输入凭据（SC-003、US2-3..5）
 
 ### Implementation for User Story 2
 
-- [ ] T050 [P] [US2] `W/src/lib/security/same-origin.ts`（Origin / Sec-Fetch-Site / 自定义头校验）
-- [ ] T051 [P] [US2] `W/src/lib/oidc/logout.ts`（构造 Keycloak end_session 地址）
-- [ ] T052 [US2] `W/src/app/auth/logout/route.ts`（依赖 T017、T050、T051）
-- [ ] T053 [P] [US2] `W/src/components/shell/user-menu.tsx` 与 `logout-dialog.tsx`（依赖 T022 的 Dialog/DropdownMenu），接入 `topbar.tsx`
+- [X] T050 [P] [US2] `W/src/lib/security/same-origin.ts`（Origin / Sec-Fetch-Site / 自定义头校验）
+- [X] T051 [P] [US2] `W/src/lib/oidc/logout.ts`（构造 Keycloak end_session 地址）
+- [X] T052 [US2] `W/src/app/auth/logout/route.ts`（依赖 T017、T050、T051）
+- [X] T053 [P] [US2] `W/src/components/shell/user-menu.tsx` 与 `logout-dialog.tsx`（依赖 T022 的 Dialog/DropdownMenu），接入 `topbar.tsx`
 - [ ] T054 [US2] 回归：T047–T049 转绿，覆盖率不低于 90%
 
 **Checkpoint**: US1 + US2 均可独立工作
