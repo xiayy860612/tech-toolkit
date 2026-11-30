@@ -1,0 +1,28 @@
+/* 设计令牌（取自设计稿）。布局一律弹性，不写死整页宽度。 */
+:root {
+  --color-page: #f4f6f9;
+  --color-surface: #ffffff;
+  --color-text: #1b2330;
+  --color-text-muted: #5b6577;
+  --color-primary: #1f5fd1;
+  --color-primary-hover: #194fb0;
+  --color-primary-contrast: #ffffff;
+  --color-sidebar: #111827;
+  --color-sidebar-text: #c9d1e0;
+  --color-sidebar-heading: #8b95a9;
+  --color-border: #e2e7ee;
+  --color-danger-bg: #fdecec;
+  --color-danger-text: #9b1c1c;
+  --color-warning-bg: #fff4d6;
+  --color-warning-text: #7a5200;
+
+  --sidebar-width: 248px;
+  --content-max-width: 1200px;
+  --radius: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+}
