@@ -36,7 +36,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [X] T004 [P] 编写 `platform/platform-web/AGENTS.md`、`platform/platform-web/CLAUDE.md`（内容 `@AGENTS.md`）、`platform/platform-web/.env.example`（占位值：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_CLIENT_ID`、`PLATFORM_OIDC_CLIENT_SECRET`、`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`、`PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`）；AGENTS.md 含"后期窄屏适配指南"小节占位
 - [X] T005 [P] 在 `platform/platform-web/package.json` 增加 `gen:api` 脚本，用 `openapi-typescript` 由 `specs/002-platform-oidc-login/contracts/platform-service-api.yaml` 生成 `platform/platform-web/src/lib/service-client/types.generated.ts`
 - [X] T006 [P] 在 `.gitignore`（仓库根）确认忽略 `platform/**/node_modules`、`platform/**/.next`、`platform/**/target`、`platform/**/.env`（不提交秘密与构建产物）
-- [ ] T007 运维确认（人工，无代码）：在 Keycloak `s2u2m-platform` 登记 Valid redirect URIs `http://localhost:3000/auth/callback`、Valid post logout redirect URIs `http://localhost:3000/`；取 Client secret 放本地环境变量；把结果记入 `specs/002-platform-oidc-login/quickstart.md` 的前置条件（Client authentication 与 PKCE S256 已于 2026-11-29 完成）
+- [X] T007 运维确认（人工，无代码）：在 Keycloak `s2u2m-platform` 登记 Valid redirect URIs `http://localhost:3000/auth/callback`、Valid post logout redirect URIs `http://localhost:3000/`；取 Client secret 放本地环境变量；把结果记入 `specs/002-platform-oidc-login/quickstart.md` 的前置条件（Client authentication 与 PKCE S256 已于 2026-11-29 完成）
 
 ---
 
@@ -89,7 +89,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [X] T030 [P] [US1] `W/tests/unit/api-me.test.ts`：`/api/me` 代理 service 并返回契约字段，不泄露令牌
 - [X] T031 [P] [US1] 组件测试 `W/src/components/shell/__tests__/topbar.test.tsx`、`W/src/app/login/__tests__/login-page.test.tsx`、`W/src/components/home/__tests__/home.test.tsx`：顶栏显示 `displayName` 与头像首字；缺名字时用用户名且不出现 "undefined"；登录页按 `?error=` 显示对应中文提示与"重新登录"按钮；首页含侧边栏、欢迎语、指标卡片、趋势图、快捷操作、最近事件表格，且数据区域标注"示例数据"（FR-017）；`/api/me` 返回 503 时首页显示"服务暂不可用，请稍后重试"和重试按钮（FR-007）
 - [X] T031a [P] [US1] 组件与路由测试 `W/src/app/__tests__/not-found.test.tsx`：已登录访问不存在的页面显示"页面不存在"和回到首页的入口；未登录访问不存在的页面先被引导登录（spec 边界情形）
-- [ ] T032 [P] [US1] `W/e2e/login.spec.ts`：真实 Keycloak 容器 + 真实 platform-service，完成登录并看到首页；错误凭据停留在 Keycloak；刷新与新标签页无需再登录（SC-001、SC-002）
+- [X] T032 [P] [US1] `W/e2e/login.spec.ts`：真实 Keycloak 容器 + 真实 platform-service，完成登录并看到首页；错误凭据停留在 Keycloak；刷新与新标签页无需再登录（SC-001、SC-002）
 
 ### Implementation for User Story 1
 
@@ -107,7 +107,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [X] T044 [US1] `W/src/app/(shell)/page.tsx`（首页，组合 T042、T043，取当前用户）
 - [X] T045 [P] [US1] `W/src/app/login/page.tsx`：登录入口与 `?error=request_expired|cancelled|idp_unavailable|failed` 的中文提示和重新登录按钮（FR-007，不暴露技术细节）
 - [X] T045a [US1] `W/src/app/(shell)/not-found.tsx`：已登录用户看到的"页面不存在"页，带回首页入口（对应 T031a）
-- [ ] T046 [US1] 回归：运行 T023–T032 全部转绿；`cd platform/platform-service && mvn verify`、`cd platform/platform-web && npm run test:cov && npm run e2e` 通过
+- [X] T046 [US1] 回归：运行 T023–T032 全部转绿；`cd platform/platform-service && mvn verify`、`cd platform/platform-web && npm run test:cov && npm run e2e` 通过
 
 **Checkpoint**: US1 可独立演示——登录、首页、刷新不再登录
 
@@ -123,7 +123,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 - [X] T047 [P] [US2] `W/tests/unit/logout.test.ts`：`POST /auth/logout` 要求同源（`Origin`/`Sec-Fetch-Site`）与 `X-Requested-With: platform-web`，否则 403 `csrf_failed`；成功→会话销毁、cookie 清除、返回 `redirectUrl`（含 `id_token_hint` 与**固定配置的** `post_logout_redirect_uri`，忽略任何请求参数）；未登录→200 且 `redirectUrl` 为 `/login`（幂等）；记录 `logout`
 - [X] T048 [P] [US2] 组件测试 `W/src/components/shell/__tests__/user-menu.test.tsx`、`logout-dialog.test.tsx`：头像菜单含"个人资料""退出登录"；点"退出登录"出现确认框；"取消"关闭且仍登录；"确认退出"调用退出并整页跳转到 `redirectUrl`；键盘可操作、对话框有标签；退出请求返回 403/503 或网络失败时，对话框内显示"退出失败，请重试"并保留登录状态（FR-012、FR-018、FR-007）
-- [ ] T049 [P] [US2] `W/e2e/logout.spec.ts`：真实 Keycloak，确认退出后回到入口、后退与直接访问 `/` 均被引导登录、再次登录需重新输入凭据（SC-003、US2-3..5）
+- [X] T049 [P] [US2] `W/e2e/logout.spec.ts`：真实 Keycloak，确认退出后回到入口、后退与直接访问 `/` 均被引导登录、再次登录需重新输入凭据（SC-003、US2-3..5）
 
 ### Implementation for User Story 2
 
@@ -131,7 +131,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [X] T051 [P] [US2] `W/src/lib/oidc/logout.ts`（构造 Keycloak end_session 地址）
 - [X] T052 [US2] `W/src/app/auth/logout/route.ts`（依赖 T017、T050、T051）
 - [X] T053 [P] [US2] `W/src/components/shell/user-menu.tsx` 与 `logout-dialog.tsx`（依赖 T022 的 Dialog/DropdownMenu），接入 `topbar.tsx`
-- [ ] T054 [US2] 回归：T047–T049 转绿，覆盖率不低于 90%
+- [X] T054 [US2] 回归：T047–T049 转绿，覆盖率不低于 90%
 
 **Checkpoint**: US1 + US2 均可独立工作
 
@@ -148,14 +148,14 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [X] T055 [P] [US3] `W/tests/unit/session-expiry.test.ts`：连续空闲 ≥ 30 分钟失效；创建 ≥ 8 小时失效（即使持续操作）；未满两者不失效；每次受保护页面或 `/api/*` 请求计为活动并重置空闲计时、不改创建时间（SC-010）；失效时记录 `session_expired`
 - [X] T056 [P] [US3] `W/tests/unit/token-refresh.test.ts`：访问令牌 30 秒内将过期则先用 refresh token 续期；续期返回 `invalid_grant`→会话销毁；页面请求 302 到登录、API 请求 401（`session_expired`）；platform-service 返回 401 同样处理；续期因网络错误或 Keycloak 不可达失败时**不销毁会话**，`/api/me` 返回 503（`service_unavailable`），恢复后下一次请求正常（FR-010、R5、SC-011）
 - [X] T057 [P] [US3] 组件测试 `W/src/app/__tests__/session-expired.test.tsx`：页面内 API 返回 401 时显示"登录已过期，请重新登录"并提供入口，不显示技术性错误详情（US3-2）
-- [ ] T058 [P] [US3] `W/e2e/expiry.spec.ts`：用 Keycloak Admin API 结束用户会话，等令牌过期后刷新→被引导登录并回到原页面（US3-1、SC-011；测试 realm 的访问令牌有效期设短到 10 秒）
+- [X] T058 [P] [US3] `W/e2e/expiry.spec.ts`：用 Keycloak Admin API 结束用户会话，等令牌过期后刷新→被引导登录并回到原页面（US3-1、SC-011；测试 realm 的访问令牌有效期设短到 10 秒）
 
 ### Implementation for User Story 3
 
 - [X] T059 [US3] `W/src/lib/session/enforce.ts`：空闲/绝对期检查，接入 `current.ts`（T040）与 `/api/*`
 - [X] T060 [US3] `W/src/lib/oidc/refresh.ts`：续期与失败即销毁会话；接入 `service-client`（T039）
 - [X] T061 [P] [US3] `W/src/lib/api-client.ts`（浏览器侧 fetch 封装，统一处理 401）与 `W/src/components/shell/session-expired-dialog.tsx`
-- [ ] T062 [US3] 回归：T055–T058 转绿
+- [X] T062 [US3] 回归：T055–T058 转绿
 
 **Checkpoint**: 过期与失效体验完整
 
@@ -187,13 +187,13 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 **Purpose**: 门禁、文档、安全复核、归档
 
-- [ ] T069 [P] `W/tests/unit/log-hygiene.test.ts` 与 `S/src/test/java/tech/toolkit/platform/audit/LogHygieneTest.java`：跑完整登录/退出/拒绝流程后，捕获的日志不含密码、令牌、授权码（SC-007）
-- [ ] T070 [P] `W/scripts/security-check.sh`：校验 `src/lib/**` 均 `import "server-only"`、浏览器包不含 `client_secret` 与令牌、仓库不含秘密
-- [ ] T071 [P] 补充单元测试把两个子项目行覆盖率提到 ≥ 90%（`mvn verify`、`npm run test:cov`），在各自 AGENTS.md 记录排除路径
+- [X] T069 [P] `W/tests/unit/log-hygiene.test.ts` 与 `S/src/test/java/tech/toolkit/platform/audit/LogHygieneTest.java`：跑完整登录/退出/拒绝流程后，捕获的日志不含密码、令牌、授权码（SC-007）
+- [X] T070 [P] `W/scripts/security-check.sh`：校验 `src/lib/**` 均 `import "server-only"`、浏览器包不含 `client_secret` 与令牌、仓库不含秘密
+- [X] T071 [P] 补充单元测试把两个子项目行覆盖率提到 ≥ 90%（`mvn verify`、`npm run test:cov`），在各自 AGENTS.md 记录排除路径
 - [ ] T072 完整执行 `quickstart.md` 的 12 个验证场景，记录结果于该文件末尾（SC-008：1 小时内跑通）
-- [ ] T073 [P] 新增 `docs/achieve-specs/platform.md`（已落地需求与领域）与 `docs/system-design/platform.md`（BFF 与业务服务的架构、令牌转发、会话、已知限制），并更新根 `AGENTS.md` 的 Project Context 指向它们（功能完成后归档）
-- [ ] T074 [P] 在 `W/AGENTS.md` 与 `S/AGENTS.md` 补全"已知限制"：会话在内存、单实例（R4）；Keycloak 侧会话结束的发现延迟（R5）；`master` realm 与"任何 realm 用户可进入"的风险；`azp` 校验的受众范围（R7）
-- [ ] T075 最终回归：两个子项目 lint、typecheck、全部测试、覆盖率、build、E2E 全部通过
+- [X] T073 [P] 新增 `docs/achieve-specs/platform.md`（已落地需求与领域）与 `docs/system-design/platform.md`（BFF 与业务服务的架构、令牌转发、会话、已知限制），并更新根 `AGENTS.md` 的 Project Context 指向它们（功能完成后归档）
+- [X] T074 [P] 在 `W/AGENTS.md` 与 `S/AGENTS.md` 补全"已知限制"：会话在内存、单实例（R4）；Keycloak 侧会话结束的发现延迟（R5）；`master` realm 与"任何 realm 用户可进入"的风险；`azp` 校验的受众范围（R7）
+- [X] T075 最终回归：两个子项目 lint、typecheck、全部测试、覆盖率、build、E2E 全部通过
 
 ---
 
