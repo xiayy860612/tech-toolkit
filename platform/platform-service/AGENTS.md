@@ -39,6 +39,23 @@ mvn verify             # 测试 + 覆盖率门禁（行覆盖率 ≥ 90%）+ 格
 PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... mvn spring-boot:run   # 本地启动，默认端口 8080
 ```
 
+## Docker
+
+本服务以容器运行。`Dockerfile`（多阶段：Maven 打包 → `eclipse-temurin:21-jre-alpine`，非 root 用户，带健康检查）与 `.dockerignore`（排除 `target/`、`.env*`、密钥文件）在本目录。镜像构建只打包，不跑测试；测试、覆盖率与格式门禁仍由 `mvn verify` 在 CI 里执行。
+
+```bash
+cd platform/platform-service
+docker build -t platform-service .
+docker run --rm -p 8080:8080 \
+  -e PLATFORM_OIDC_ISSUER_URI=https://oidc.s2u2m.com/realms/s2u2m \
+  -e PLATFORM_OIDC_AUTHORIZED_PARTY=s2u2m-platform \
+  platform-service
+```
+
+- 两个环境变量必填，缺失则容器启动失败（健康检查随之不通过）。
+- 只在内网被 platform-web 访问；不要把 8080 暴露到公网。
+- 镜像里没有任何秘密，也不应通过 `-e` 传入令牌。
+
 ## 测试与覆盖率
 
 - 先写失败的测试，再实现（red → green → refactor）。
@@ -60,8 +77,15 @@ PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... mvn spring-boot:
 
 ## 已知限制
 
-- `azp` 只能证明令牌由 Platform 客户端申请，**不是**受众（`aud`）校验；将来多个客户端调用本服务时，应在 Keycloak 加 audience mapper 并改校验 `aud`（research R7）。
-- 该 realm（`s2u2m`）的任何用户只要通过 Platform 客户端登录都能通过校验；暂无角色检查（以后可在令牌 claim 上做授权）。
-- Keycloak 侧会话结束或用户被禁用后，已签发的访问令牌在过期前仍有效（延迟最长为访问令牌有效期，research R5）。
-- JWKS 由 Spring 缓存并按需刷新；issuer 不可达时请求得到 401 之外的服务端错误而非通过。
-- 仅内网可达，不被浏览器直接调用。
+- **`azp` 不是 `aud`**：`azp` 只能证明令牌由 Platform 客户端申请，**不是**受众（`aud`）校验；将来多个客户端调用本服务时，应在 Keycloak 加 audience mapper 并改校验 `aud`（research R7）。
+- **无授权/角色检查**：该 realm（`s2u2m`）的任何用户只要通过 Platform 客户端登录就能通过校验；暂无角色检查（以后可在令牌 claim 上做授权）。
+- **会话结束的发现延迟**：本服务无状态，只看令牌签名与有效期。Keycloak 侧会话结束或用户被禁用后，已签发的访问令牌在过期前仍有效（延迟最长为访问令牌有效期，research R5）；及时发现会话结束由 platform-web 负责（刷新失败 / 401 后回到登录页）。
+- **`LazyJwtDecoder`**：首次收到令牌时才向 issuer 发现 JWKS 并建 decoder，启动不依赖 Keycloak 可达；发现失败**不缓存**（异常向上抛出，下个请求重试），成功后复用；之后 JWKS 由 Spring 缓存并按需刷新。issuer 不可达时请求得到服务端错误而非通过。
+- **仅内网可达**，不被浏览器直接调用。
+
+## 日志卫生（SC-007、FR-021）
+
+- 任何级别的日志都不得含令牌或 claim 值（邮箱、姓名、用户名）；`LogHygieneTest` 以 TRACE 级别遍历各类令牌场景并断言。
+- `MeResponse.toString()` 有意脱敏：Spring MVC 在 TRACE 级别会打印响应体。
+- 测试日志默认 WARN（`src/test/resources/logback-test.xml`），保留 `tech.toolkit.platform.audit` 的 WARN。
+- JaCoCo 未覆盖的仅 `SecurityConfig` 中远程 JWKS 的 supplier lambda（需真实 issuer，由 platform-web E2E 覆盖）。

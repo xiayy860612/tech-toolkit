@@ -12,6 +12,14 @@ import org.springframework.security.oauth2.jwt.Jwt;
 public record MeResponse(
     String sub, String username, String displayName, String email, String initial) {
 
+  /**
+   * Redacted: framework TRACE logging stringifies response bodies, and claims are personal data.
+   */
+  @Override
+  public String toString() {
+    return "MeResponse[redacted]";
+  }
+
   public static MeResponse from(Jwt jwt) {
     String sub = jwt.getSubject();
     String username = firstNonBlank(jwt.getClaimAsString("preferred_username"), sub);

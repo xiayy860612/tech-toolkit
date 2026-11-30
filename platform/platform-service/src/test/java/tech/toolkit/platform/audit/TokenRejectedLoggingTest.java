@@ -6,8 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.read.ListAppender;
 import com.nimbusds.jwt.JWTClaimsSet;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,11 +39,17 @@ class TokenRejectedLoggingTest {
 
   private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
   private Logger root;
+  private Level originalLevel;
+  private final List<Appender<ILoggingEvent>> quieted = new ArrayList<>();
 
   @BeforeEach
   void attach() {
     root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+    originalLevel = root.getLevel();
     root.setLevel(Level.DEBUG);
+    // capture verbosely, but keep the console quiet while the level is raised
+    root.iteratorForAppenders().forEachRemaining(quieted::add);
+    quieted.forEach(root::detachAppender);
     appender.start();
     root.addAppender(appender);
   }
@@ -49,7 +57,9 @@ class TokenRejectedLoggingTest {
   @AfterEach
   void detach() {
     root.detachAppender(appender);
-    root.setLevel(Level.INFO);
+    quieted.forEach(root::addAppender);
+    quieted.clear();
+    root.setLevel(originalLevel);
   }
 
   private List<String> rejectionMessages() {
