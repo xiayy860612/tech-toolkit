@@ -51,7 +51,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "503":
-          description: platform-service 暂不可用
+          description: platform-service 暂不可用，或 Keycloak 暂不可达导致无法续期（会话保留，可重试）
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }

@@ -54,6 +54,8 @@ ENDED --（页面请求）--> 302 到登录；（API 请求）--> 401
 
 回跳成功、失败或超时，`LoginAttempt` 都立即销毁。
 
+**并发登录**：同一浏览器只有一个 LoginAttempt cookie，后发起的登录覆盖先发起的。先发起的标签页回跳时 `state` 不匹配，按"登录请求已失效"（`request_expired`）处理并可重试；后发起的正常完成。
+
 ## 审计 / 运维事件（只写日志）
 
 字段：`event`、`sub`（若已知）、`reason`（枚举）、`ts`、`requestId`。

@@ -83,11 +83,12 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [ ] T024 [P] [US1] `S/src/test/java/tech/toolkit/platform/user/MeControllerTest.java`：契约 `GET /api/v1/me` 返回 `sub`、`username`、`displayName`（`name` 非空用 `name`，否则 `username`；**不得为空**）、`email`（可空）、`initial`（`displayName` 首字符，**长度 1–4**）；名字缺失时兜底为用户名
 - [ ] T025 [P] [US1] `S/src/test/java/tech/toolkit/platform/audit/TokenRejectedLoggingTest.java`：拒绝时只记录原因枚举（`expired`/`bad_issuer`/`bad_azp`/`bad_signature`/`missing`），日志不含令牌原文
 - [ ] T026 [P] [US1] `W/tests/unit/oidc-login.test.ts`：`/auth/login` 生成 `state`、`nonce`、PKCE `code_challenge`（S256）、写 LoginAttempt cookie（HttpOnly、≤10 分钟），returnTo 经校验后保存
-- [ ] T027 [P] [US1] `W/tests/unit/oidc-callback.test.ts`：成功→新建会话并 302 到 returnTo（缺省 `/`）、旧会话 cookie 作废；`state` 缺失/不匹配或超过 10 分钟→`/login?error=request_expired`；`error=access_denied`→`cancelled`；Keycloak 不可达→`idp_unavailable`；其他→`failed`；`nonce` 不符被拒（FR-004）
+- [ ] T027 [P] [US1] `W/tests/unit/oidc-callback.test.ts`：成功→新建会话并 302 到 returnTo（缺省 `/`）、旧会话 cookie 作废；`state` 缺失/不匹配或超过 10 分钟→`/login?error=request_expired`；`error=access_denied`→`cancelled`；Keycloak 不可达→`idp_unavailable`；其他→`failed`；`nonce` 不符被拒（FR-004）；两个标签页并发登录：后发起者成功、先发起者回跳得 `request_expired` 且可重试；成功后的会话 cookie 带 `HttpOnly`、`SameSite=Lax`，HTTPS 部署下带 `Secure`（FR-011）
 - [ ] T028 [P] [US1] `W/tests/unit/service-client.test.ts`：携带 `Authorization: Bearer <会话访问令牌>` 调用 platform-service；401→视为需重新登录；网络错误/5xx→`service_unavailable`；响应按契约校验
 - [ ] T029 [P] [US1] `W/tests/unit/protected-access.test.ts`：未登录访问任何受保护页面→302 `/auth/login?returnTo=<原路径>`；`/api/me` 未登录→401 problem+json（`unauthenticated`）
 - [ ] T030 [P] [US1] `W/tests/unit/api-me.test.ts`：`/api/me` 代理 service 并返回契约字段，不泄露令牌
-- [ ] T031 [P] [US1] 组件测试 `W/src/components/shell/__tests__/topbar.test.tsx`、`W/src/app/login/__tests__/login-page.test.tsx`、`W/src/components/home/__tests__/home.test.tsx`：顶栏显示 `displayName` 与头像首字；缺名字时用用户名且不出现 "undefined"；登录页按 `?error=` 显示对应中文提示与"重新登录"按钮；首页含侧边栏、欢迎语、指标卡片、趋势图、快捷操作、最近事件表格，且数据区域标注"示例数据"（FR-017）
+- [ ] T031 [P] [US1] 组件测试 `W/src/components/shell/__tests__/topbar.test.tsx`、`W/src/app/login/__tests__/login-page.test.tsx`、`W/src/components/home/__tests__/home.test.tsx`：顶栏显示 `displayName` 与头像首字；缺名字时用用户名且不出现 "undefined"；登录页按 `?error=` 显示对应中文提示与"重新登录"按钮；首页含侧边栏、欢迎语、指标卡片、趋势图、快捷操作、最近事件表格，且数据区域标注"示例数据"（FR-017）；`/api/me` 返回 503 时首页显示"服务暂不可用，请稍后重试"和重试按钮（FR-007）
+- [ ] T031a [P] [US1] 组件与路由测试 `W/src/app/__tests__/not-found.test.tsx`：已登录访问不存在的页面显示"页面不存在"和回到首页的入口；未登录访问不存在的页面先被引导登录（spec 边界情形）
 - [ ] T032 [P] [US1] `W/e2e/login.spec.ts`：真实 Keycloak 容器 + 真实 platform-service，完成登录并看到首页；错误凭据停留在 Keycloak；刷新与新标签页无需再登录（SC-001、SC-002）
 
 ### Implementation for User Story 1
@@ -105,6 +106,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 - [ ] T043 [P] [US1] `W/src/components/home/stat-cards.tsx`、`trend-chart.tsx`、`quick-actions.tsx`、`recent-events.tsx`（按设计稿；数据为静态示例并标注"示例数据"）
 - [ ] T044 [US1] `W/src/app/(shell)/page.tsx`（首页，组合 T042、T043，取当前用户）
 - [ ] T045 [P] [US1] `W/src/app/login/page.tsx`：登录入口与 `?error=request_expired|cancelled|idp_unavailable|failed` 的中文提示和重新登录按钮（FR-007，不暴露技术细节）
+- [ ] T045a [US1] `W/src/app/(shell)/not-found.tsx`：已登录用户看到的"页面不存在"页，带回首页入口（对应 T031a）
 - [ ] T046 [US1] 回归：运行 T023–T032 全部转绿；`cd platform/platform-service && mvn verify`、`cd platform/platform-web && npm run test:cov && npm run e2e` 通过
 
 **Checkpoint**: US1 可独立演示——登录、首页、刷新不再登录
@@ -120,7 +122,7 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 ### Tests for User Story 2（先写，确认失败）⚠️
 
 - [ ] T047 [P] [US2] `W/tests/unit/logout.test.ts`：`POST /auth/logout` 要求同源（`Origin`/`Sec-Fetch-Site`）与 `X-Requested-With: platform-web`，否则 403 `csrf_failed`；成功→会话销毁、cookie 清除、返回 `redirectUrl`（含 `id_token_hint` 与**固定配置的** `post_logout_redirect_uri`，忽略任何请求参数）；未登录→200 且 `redirectUrl` 为 `/login`（幂等）；记录 `logout`
-- [ ] T048 [P] [US2] 组件测试 `W/src/components/shell/__tests__/user-menu.test.tsx`、`logout-dialog.test.tsx`：头像菜单含"个人资料""退出登录"；点"退出登录"出现确认框；"取消"关闭且仍登录；"确认退出"调用退出并整页跳转到 `redirectUrl`；键盘可操作、对话框有标签（FR-012、FR-018）
+- [ ] T048 [P] [US2] 组件测试 `W/src/components/shell/__tests__/user-menu.test.tsx`、`logout-dialog.test.tsx`：头像菜单含"个人资料""退出登录"；点"退出登录"出现确认框；"取消"关闭且仍登录；"确认退出"调用退出并整页跳转到 `redirectUrl`；键盘可操作、对话框有标签；退出请求返回 403/503 或网络失败时，对话框内显示"退出失败，请重试"并保留登录状态（FR-012、FR-018、FR-007）
 - [ ] T049 [P] [US2] `W/e2e/logout.spec.ts`：真实 Keycloak，确认退出后回到入口、后退与直接访问 `/` 均被引导登录、再次登录需重新输入凭据（SC-003、US2-3..5）
 
 ### Implementation for User Story 2
@@ -144,9 +146,9 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 ### Tests for User Story 3（先写，确认失败）⚠️
 
 - [ ] T055 [P] [US3] `W/tests/unit/session-expiry.test.ts`：连续空闲 ≥ 30 分钟失效；创建 ≥ 8 小时失效（即使持续操作）；未满两者不失效；每次受保护页面或 `/api/*` 请求计为活动并重置空闲计时、不改创建时间（SC-010）；失效时记录 `session_expired`
-- [ ] T056 [P] [US3] `W/tests/unit/token-refresh.test.ts`：访问令牌 30 秒内将过期则先用 refresh token 续期；续期返回 `invalid_grant`→会话销毁；页面请求 302 到登录、API 请求 401（`session_expired`）；platform-service 返回 401 同样处理（FR-010、R5）
+- [ ] T056 [P] [US3] `W/tests/unit/token-refresh.test.ts`：访问令牌 30 秒内将过期则先用 refresh token 续期；续期返回 `invalid_grant`→会话销毁；页面请求 302 到登录、API 请求 401（`session_expired`）；platform-service 返回 401 同样处理；续期因网络错误或 Keycloak 不可达失败时**不销毁会话**，`/api/me` 返回 503（`service_unavailable`），恢复后下一次请求正常（FR-010、R5、SC-011）
 - [ ] T057 [P] [US3] 组件测试 `W/src/app/__tests__/session-expired.test.tsx`：页面内 API 返回 401 时显示"登录已过期，请重新登录"并提供入口，不显示技术性错误详情（US3-2）
-- [ ] T058 [P] [US3] `W/e2e/expiry.spec.ts`：用 Keycloak Admin API 结束用户会话，等令牌过期后刷新→被引导登录并回到原页面（US3-1）
+- [ ] T058 [P] [US3] `W/e2e/expiry.spec.ts`：用 Keycloak Admin API 结束用户会话，等令牌过期后刷新→被引导登录并回到原页面（US3-1、SC-011；测试 realm 的访问令牌有效期设短到 10 秒）
 
 ### Implementation for User Story 3
 

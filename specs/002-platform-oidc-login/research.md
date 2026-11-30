@@ -34,7 +34,7 @@
 
 - **决定**：
   - 空闲 30 分钟、绝对 8 小时由 platform-web 会话执行；每次受保护页面请求或 `/api/*` 请求计为活动并重置空闲计时，创建时间不变（SC-010）。
-  - 每次调用 platform-service 前，若访问令牌已过期（或将在 30 秒内过期），用 refresh token 向 Keycloak 续期；续期被拒（`invalid_grant`）即作废会话，页面请求 302 到登录，API 请求返回 401。
+  - 每次调用 platform-service 前，若访问令牌已过期（或将在 30 秒内过期），用 refresh token 向 Keycloak 续期；续期被拒（`invalid_grant`）即作废会话，页面请求 302 到登录，API 请求返回 401。续期因网络错误或 Keycloak 不可达而失败时**不作废会话**：`/api/me` 返回 503（`service_unavailable`），Keycloak 恢复后下一次请求即正常。
   - platform-service 对令牌过期或无效返回 401，platform-web 视为"需要重新登录"。
 - **限制**：发现 Keycloak 侧会话结束/用户被禁用的延迟最长为访问令牌有效期（Keycloak 默认 1 分钟，可由 Keycloak 管理员调整），此期间已渲染的页面仍可见；可接受。
 - **备选**：Keycloak back-channel logout（实时，但要额外端点与 Keycloak 配置）——作为后续增强。
