@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ConnectedTopbar } from "@/components/shell/topbar";
 import { CurrentUserProvider } from "@/components/shell/current-user";
+import { SessionExpiredDialog } from "@/components/shell/session-expired-dialog";
 import { Sidebar } from "@/components/shell/sidebar";
 import { requireSession } from "@/lib/session/current";
 
@@ -18,6 +19,7 @@ export default async function ShellLayout({ children }: { children: ReactNode })
           </main>
         </div>
       </div>
+      <SessionExpiredDialog />
     </CurrentUserProvider>
   );
 }

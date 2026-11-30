@@ -48,13 +48,16 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 | `PLATFORM_OIDC_CLIENT_SECRET` | OIDC 客户端 secret（机密客户端） | 必填 |
 | `PLATFORM_BASE_URL` | 本应用对外地址；用于回调地址与重定向；`https` 时 cookie 带 `Secure` | `http://localhost:3000` |
 | `PLATFORM_SERVICE_URL` | platform-service 内网地址 | `http://localhost:8080` |
-| `PLATFORM_SESSION_IDLE` | 空闲失效时长（US3 才强制） | `30m` |
-| `PLATFORM_SESSION_ABSOLUTE` | 绝对失效时长（US3 才强制；目前仅用作 cookie 有效期） | `8h` |
+| `PLATFORM_SESSION_IDLE` | 空闲失效时长 | `30m` |
+| `PLATFORM_SESSION_ABSOLUTE` | 绝对失效时长（同时用作会话 cookie 有效期） | `8h` |
 
 ## 已知限制
 
 - 会话存放在进程内存、仅支持单实例；重启后所有人需重新登录（research R4）。换共享存储只需实现 `SessionStore`。
-- 本阶段（US1+US2）未实现：空闲/绝对期强制与令牌续期、E2E。
+- 本阶段（US1–US3）未实现：E2E、窄屏适配（US4）。
+- 会话强制：空闲 `PLATFORM_SESSION_IDLE`、绝对期 `PLATFORM_SESSION_ABSOLUTE` 在每次受保护页面/`/api/*` 请求时检查；访问令牌 30 秒内将过期时用 refresh token 续期，同一会话并发请求只续期一次。
+- Keycloak 端会话结束或用户被禁用后，Platform 最迟在访问令牌有效期内（Keycloak 默认 1 分钟，可调）发现；期间已渲染的页面仍可见。Keycloak 暂不可达导致无法续期时不踢人，`/api/me` 返回 503，恢复后自动正常。
+- 会话与续期的进行中状态都在进程内存、仅支持单实例（research R4、R5）。
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
 - Keycloak 侧会话结束的发现延迟、`master` realm 与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 

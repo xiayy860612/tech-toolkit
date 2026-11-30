@@ -76,6 +76,25 @@ export async function exchangeCode(
   };
 }
 
+export interface RefreshedTokens {
+  accessToken: string;
+  refreshToken?: string;
+  idToken?: string;
+  expiresInSeconds: number;
+}
+
+/** 用 refresh token 续期；被拒时抛 ResponseBodyError(invalid_grant) */
+export async function refreshTokens(refreshToken: string): Promise<RefreshedTokens> {
+  const config = await getOidcConfig();
+  const t = await oidc.refreshTokenGrant(config, refreshToken);
+  return {
+    accessToken: t.access_token,
+    refreshToken: t.refresh_token,
+    idToken: t.id_token,
+    expiresInSeconds: t.expires_in ?? 60,
+  };
+}
+
 /** 把 openid-client 抛出的错误归类：Keycloak 不可达 / 5xx / 超时 → idp_unavailable，其余 → failed */
 export function classifyOidcError(err: unknown): "idp_unavailable" | "failed" {
   if (err instanceof TypeError) return "idp_unavailable"; // fetch 网络错误

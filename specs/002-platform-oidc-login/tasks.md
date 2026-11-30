@@ -145,16 +145,16 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 ### Tests for User Story 3（先写，确认失败）⚠️
 
-- [ ] T055 [P] [US3] `W/tests/unit/session-expiry.test.ts`：连续空闲 ≥ 30 分钟失效；创建 ≥ 8 小时失效（即使持续操作）；未满两者不失效；每次受保护页面或 `/api/*` 请求计为活动并重置空闲计时、不改创建时间（SC-010）；失效时记录 `session_expired`
-- [ ] T056 [P] [US3] `W/tests/unit/token-refresh.test.ts`：访问令牌 30 秒内将过期则先用 refresh token 续期；续期返回 `invalid_grant`→会话销毁；页面请求 302 到登录、API 请求 401（`session_expired`）；platform-service 返回 401 同样处理；续期因网络错误或 Keycloak 不可达失败时**不销毁会话**，`/api/me` 返回 503（`service_unavailable`），恢复后下一次请求正常（FR-010、R5、SC-011）
-- [ ] T057 [P] [US3] 组件测试 `W/src/app/__tests__/session-expired.test.tsx`：页面内 API 返回 401 时显示"登录已过期，请重新登录"并提供入口，不显示技术性错误详情（US3-2）
+- [X] T055 [P] [US3] `W/tests/unit/session-expiry.test.ts`：连续空闲 ≥ 30 分钟失效；创建 ≥ 8 小时失效（即使持续操作）；未满两者不失效；每次受保护页面或 `/api/*` 请求计为活动并重置空闲计时、不改创建时间（SC-010）；失效时记录 `session_expired`
+- [X] T056 [P] [US3] `W/tests/unit/token-refresh.test.ts`：访问令牌 30 秒内将过期则先用 refresh token 续期；续期返回 `invalid_grant`→会话销毁；页面请求 302 到登录、API 请求 401（`session_expired`）；platform-service 返回 401 同样处理；续期因网络错误或 Keycloak 不可达失败时**不销毁会话**，`/api/me` 返回 503（`service_unavailable`），恢复后下一次请求正常（FR-010、R5、SC-011）
+- [X] T057 [P] [US3] 组件测试 `W/src/app/__tests__/session-expired.test.tsx`：页面内 API 返回 401 时显示"登录已过期，请重新登录"并提供入口，不显示技术性错误详情（US3-2）
 - [ ] T058 [P] [US3] `W/e2e/expiry.spec.ts`：用 Keycloak Admin API 结束用户会话，等令牌过期后刷新→被引导登录并回到原页面（US3-1、SC-011；测试 realm 的访问令牌有效期设短到 10 秒）
 
 ### Implementation for User Story 3
 
-- [ ] T059 [US3] `W/src/lib/session/enforce.ts`：空闲/绝对期检查，接入 `current.ts`（T040）与 `/api/*`
-- [ ] T060 [US3] `W/src/lib/oidc/refresh.ts`：续期与失败即销毁会话；接入 `service-client`（T039）
-- [ ] T061 [P] [US3] `W/src/lib/api-client.ts`（浏览器侧 fetch 封装，统一处理 401）与 `W/src/components/shell/session-expired-dialog.tsx`
+- [X] T059 [US3] `W/src/lib/session/enforce.ts`：空闲/绝对期检查，接入 `current.ts`（T040）与 `/api/*`
+- [X] T060 [US3] `W/src/lib/oidc/refresh.ts`：续期与失败即销毁会话；接入 `service-client`（T039）
+- [X] T061 [P] [US3] `W/src/lib/api-client.ts`（浏览器侧 fetch 封装，统一处理 401）与 `W/src/components/shell/session-expired-dialog.tsx`
 - [ ] T062 [US3] 回归：T055–T058 转绿
 
 **Checkpoint**: 过期与失效体验完整

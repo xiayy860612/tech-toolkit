@@ -30,6 +30,8 @@ export async function createKeycloakStub() {
     /** 覆盖 id_token 里的 nonce，用来模拟 nonce 不符 */
     nonceOverride: undefined as string | undefined,
     tokenRequests: [] as URLSearchParams[],
+    /** 当前 Keycloak 认可的 refresh token（测试可直接登记） */
+    refreshTokens,
     counter: 0,
 
     /** 模拟用户在 Keycloak 登录成功：校验授权请求，返回将回跳的 code */
@@ -94,6 +96,7 @@ export async function createKeycloakStub() {
         if (!refreshTokens.has(body.get("refresh_token") ?? "")) {
           return HttpResponse.json({ error: "invalid_grant" }, { status: 400 });
         }
+        refreshTokens.add(`rt-${n}`);
         return HttpResponse.json({ access_token: `at-${n}`, refresh_token: `rt-${n}`, token_type: "Bearer", expires_in: 300 });
       }
       const pending = codes.get(body.get("code") ?? "");
