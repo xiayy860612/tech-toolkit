@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: Platform Web (BFF) — browser-facing
+  version: 0.1.0
+  description: |
+    浏览器访问 platform-web 的接口。platform-web 是 BFF：登录、会话、退出都在这里；
+    浏览器通过 HttpOnly 会话 cookie 识别登录状态，不持有令牌，也从不直接访问 platform-service。
+    页面路由（如 `/`、`/login`）返回 HTML，这里只列非页面的端点与关键页面行为。
+servers:
+  - url: /
+paths:
+  /auth/login:
+    get:
+      summary: 开始登录（整页跳转）
+      description: |
+        生成 `state`、`nonce`、PKCE 参数，写入临时 LoginAttempt cookie，302 到 Keycloak 授权端点。
+        `returnTo` 必须是以单个 `/` 开头的站内相对路径，否则忽略并回落到 `/`。
+      parameters:
+        - name: returnTo
+          in: query
+          required: false
+          schema: { type: string, example: /users }
+      responses:
+        "302": { description: 重定向到 Keycloak 登录页 }
+  /auth/callback:
+    get:
+      summary: Keycloak 登录回调（由 Keycloak 触发）
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "302":
+          description: |
+            成功：新建会话（旧 cookie 作废），重定向到经校验的 `returnTo`（缺省 `/`）。
+            失败（`state` 缺失/不匹配/超时、用户取消、Keycloak 返回 error）：重定向到 `/login?error=<code>`，
+            `<code>` 为 `request_expired`、`cancelled`、`idp_unavailable`、`failed` 之一。
+  /api/me:
+    get:
+      summary: 当前登录用户（BFF 代理 platform-service `GET /api/v1/me`）
+      operationId: getMe
+      responses:
+        "200":
+          description: 已登录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: 未登录或已失效（空闲超时、绝对期、Keycloak 端已结束、续期被拒、令牌被 service 拒绝）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: platform-service 暂不可用，或 Keycloak 暂不可达导致无法续期（会话保留，可重试）
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /auth/logout:
+    post:
+      summary: 退出登录
+      operationId: logout
+      description: |
+        必须同源（`Origin`/`Sec-Fetch-Site` 校验）且带请求头 `X-Requested-With: platform-web`。
+        结束 Platform 会话，清除 cookie，并返回 Keycloak 的退出地址（含 `id_token_hint`、固定的
+        `post_logout_redirect_uri`）；前端应整页跳转到 `redirectUrl`。未登录时也返回 200 与 `/login`（幂等）。
+      responses:
+        "200":
+          description: 会话已结束
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Logout" }
+        "403":
+          description: 同源或请求头校验失败
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /healthz:
+    get:
+      summary: 探活（只含状态）
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, enum: [ok] } }
+x-page-behavior:
+  protected-pages: 未登录访问任何受保护页面 → 重定向到 `/login?returnTo=<原路径>`（不直接跳 Keycloak）；已登录 → 渲染页面。
+  login-page: "`/login`：Platform 的专门登录页，提供“使用 Keycloak 登录”按钮（链接到 `/auth/login?returnTo=<校验后的 returnTo>`，点击后才跳转 Keycloak）；`?error=<code>` 显示对应中文提示；已登录访问 → 重定向到 returnTo（缺省 `/`）。退出后 `post_logout_redirect_uri` 为 `/`，因未登录会落到此页。"
+components:
+  schemas:
+    Me:
+      type: object
+      required: [sub, username, displayName, initial]
+      properties:
+        sub: { type: string }
+        username: { type: string }
+        displayName: { type: string, minLength: 1 }
+        email: { type: [string, "null"] }
+        initial: { type: string, minLength: 1, maxLength: 4 }
+    Logout:
+      type: object
+      required: [redirectUrl]
+      properties:
+        redirectUrl: { type: string }
+    Problem:
+      type: object
+      description: RFC 9457
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum: [unauthenticated, session_expired, csrf_failed, service_unavailable]

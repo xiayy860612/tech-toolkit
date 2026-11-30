@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: platform-service
+
+server:
+  port: 8080
+
+# Required (startup fails if either is missing/blank):
+#   PLATFORM_OIDC_ISSUER_URI        e.g. https://oidc.s2u2m.com/realms/master
+#   PLATFORM_OIDC_AUTHORIZED_PARTY  e.g. s2u2m-platform
+platform:
+  oidc:
+    issuer-uri: ${PLATFORM_OIDC_ISSUER_URI:}
+    authorized-party: ${PLATFORM_OIDC_AUTHORIZED_PARTY:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

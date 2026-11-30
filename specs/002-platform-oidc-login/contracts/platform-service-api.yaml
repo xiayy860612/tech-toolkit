@@ -1,0 +1,62 @@
+openapi: 3.1.0
+info:
+  title: Platform Service API
+  version: 0.1.0
+  description: |
+    platform-service（业务服务 / OAuth 2.0 资源服务器）对 platform-web 暴露的接口。
+    仅内网可达；不被浏览器直接调用；无 cookie、无会话、无 CSRF。
+    每个业务接口都要求 `Authorization: Bearer <access token>`，且令牌必须满足：
+    签名有效（来自 issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/s2u2m`、未过期、`azp` = `s2u2m-platform`。
+servers:
+  - url: http://platform-service:8080
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/me:
+    get:
+      summary: 由令牌得到当前用户
+      operationId: getMe
+      responses:
+        "200":
+          description: 令牌合法
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: "缺少令牌，或令牌无效（过期、错误签发者、错误 azp、签名错误）；带 `WWW-Authenticate: Bearer`"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /actuator/health:
+    get:
+      summary: 探活（只含状态，不需要令牌）
+      security: []
+      responses:
+        "200":
+          description: UP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, enum: [UP] } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Me:
+      type: object
+      required: [sub, username, displayName, initial]
+      properties:
+        sub: { type: string }
+        username: { type: string }
+        displayName: { type: string, minLength: 1 }
+        email: { type: [string, "null"] }
+        initial: { type: string, minLength: 1, maxLength: 4 }
+    Problem:
+      type: object
+      description: RFC 9457；不含令牌与内部细节
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }

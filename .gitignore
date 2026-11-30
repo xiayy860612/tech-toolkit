@@ -17,6 +17,13 @@ htmlcov/
 **/.turbo/
 **/.pnpm-store/
 
+# Java / Maven
+**/target/
+
+# Coverage / logs
+**/coverage/
+*.log
+
 # Env
 .env
 .env*.local
