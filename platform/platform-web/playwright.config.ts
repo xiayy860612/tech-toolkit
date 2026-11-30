@@ -12,13 +12,18 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: WEB },
   webServer: [
-    { command: "node e2e/support/fake-idp.mjs", url: `${IDP}/health`, reuseExistingServer: true },
-    { command: "node e2e/support/fake-service.mjs", url: `${SERVICE}/actuator/health`, reuseExistingServer: true },
+    {
+      command: "node e2e/support/fake-idp.mjs",
+      url: `${IDP}/health`,
+      reuseExistingServer: false,
+      env: { FAKE_IDP_ACCESS_TOKEN_TTL: "10", FAKE_IDP_POST_LOGOUT_URI: `${WEB}/`, FAKE_IDP_CLIENT_SECRET: SECRET },
+    },
+    { command: "node e2e/support/fake-service.mjs", url: `${SERVICE}/actuator/health`, reuseExistingServer: false },
     {
       command: "npm run build && npx next start -p 3100",
       url: `${WEB}/login`,
       timeout: 240_000,
-      reuseExistingServer: true,
+      reuseExistingServer: false,
       env: {
         PLATFORM_OIDC_ISSUER_URI: `${IDP}/realms/master`,
         PLATFORM_OIDC_CLIENT_ID: "s2u2m-platform",

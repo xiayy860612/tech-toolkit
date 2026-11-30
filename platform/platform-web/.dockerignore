@@ -1,0 +1,15 @@
+# 依赖、构建产物与测试输出不进入构建上下文（镜像内会重新安装与构建）
+node_modules/
+.next/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.git/
+.gitignore
+# 秘密与本地环境文件绝不进入镜像（含真实 client secret 的 .env.local）
+.env
+.env.*
+!.env.example
+*.pem
+*.key

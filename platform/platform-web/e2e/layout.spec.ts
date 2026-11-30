@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { WIDTHS, login, noHorizontalOverflow } from "./support/helpers";
+import { WIDTHS, idpControl, login, noHorizontalOverflow, submitIdpForm } from "./support/helpers";
 
 for (const width of WIDTHS) {
   test.describe(`宽度 ${width}`, () => {
     test.use({ viewport: { width, height: 900 } });
+    test.beforeEach(() => idpControl("reset"));
 
     test("登录入口页可见且无横向滚动", async ({ page }) => {
       await page.goto("/login");
@@ -20,7 +21,8 @@ for (const width of WIDTHS) {
       await expect(page.getByText("选择登录方式")).toBeVisible();
       await noHorizontalOverflow(page);
       await page.getByRole("link", { name: "使用 Keycloak 登录" }).click();
-      await expect(page).toHaveURL(`${new URL(page.url()).origin}/`);
+      await submitIdpForm(page);
+      await expect(page).toHaveURL("http://localhost:3100/");
       await expect(page.getByRole("heading", { name: /欢迎回来，Alice Admin/ })).toBeVisible();
       await page.goto("/login");
       await expect(page).toHaveURL(/\/$/); // 已登录访问 /login 回到首页

@@ -26,7 +26,8 @@ npm run typecheck    # 类型检查
 npm run test         # 单元 / 组件测试
 npm run test:cov     # 带覆盖率（行覆盖率 < 90% 则失败）
 npm run build        # 生产构建
-npm run e2e          # Playwright E2E（需要先启动 Keycloak、platform-service 与本应用）
+npm run e2e          # Playwright E2E（自动启动假 IdP、假 service 与本应用，见「E2E 与假件」）
+npm run security:check  # 安全自检（需先 build）：server-only、浏览器包无机密、仓库无疑似秘密
 npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-client/types.generated.ts
 ```
 
@@ -57,17 +58,40 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 - 登录流程：未登录访问受保护页面 → 重定向到专门登录页 `/login?returnTo=<原路径>`（`returnTo` 经 `return-to.ts` 校验，非法回落 `/`），用户点击「使用 Keycloak 登录」（`/auth/login?returnTo=…`）后才跳转 Keycloak；退出后 Keycloak 回跳 `{PLATFORM_BASE_URL}/`（固定配置），未登录再被重定向到 `/login?returnTo=%2F`；登录过期提示框的「重新登录」也指向 `/login?returnTo=<当前路径>`。`/auth/login` 路由本身不变。
 - 窄屏适配（手机、平板）本期不做，见下方「后期窄屏适配指南」；对真实 Keycloak 的自动化端到端用例（T032/T049/T058）待补，目前 e2e 使用假 IdP。
 - 会话强制：空闲 `PLATFORM_SESSION_IDLE`、绝对期 `PLATFORM_SESSION_ABSOLUTE` 在每次受保护页面/`/api/*` 请求时检查；访问令牌 30 秒内将过期时用 refresh token 续期，同一会话并发请求只续期一次。
+- **权限范围**：任何能在所配 realm（`s2u2m`）登录的用户都可进入，应用内没有角色检查；后续建议启用角色检查（spec Assumptions）。
+- **`azp` 校验的受众范围**：platform-service 只校验令牌 `azp` = `s2u2m-platform`，而非 `aud`；将来有多个客户端调用 service 时应改用 audience mapper（research R7）。
+- **E2E 用假 IdP**：真实 Keycloak 容器版本（tasks T020）延后；假 IdP 无法覆盖真实 Keycloak 的页面与 realm 配置差异。
 - Keycloak 端会话结束或用户被禁用后，Platform 最迟在访问令牌有效期内（Keycloak 默认 1 分钟，可调）发现；期间已渲染的页面仍可见。Keycloak 暂不可达导致无法续期时不踢人，`/api/me` 返回 503，恢复后自动正常。
 - 会话与续期的进行中状态都在进程内存、仅支持单实例（research R4、R5）。
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
 - Keycloak 侧会话结束的发现延迟、任何 realm 用户可进入与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 
+## Docker
+
+本应用以容器运行。`Dockerfile`（多阶段：`npm ci` → `npm run build` → `node:22-alpine` 运行，`node` 用户，带健康检查）与 `.dockerignore`（排除 `node_modules/`、`.next/`、`.env*`、密钥文件）在本目录；含真实 client secret 的 `.env.local` 不会进入构建上下文，镜像里没有任何秘密。
+
+```bash
+cd platform/platform-web
+docker build -t platform-web .
+docker run --rm -p 3000:3000 --env-file <含下列变量的本地文件> platform-web
+```
+
+- 运行时必须注入：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_CLIENT_SECRET`（必填）、`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`（容器内要指向 platform-service 的内网地址，不能是 `localhost`），以及可选的 `PLATFORM_OIDC_CLIENT_ID`、`PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`。
+- 会话在进程内存，**只能运行一个容器实例**，重启后所有人需重新登录。
+- 运行阶段带完整 `node_modules`（`next.config.ts` 运行需要），镜像较大；后续若改用 `output: "standalone"`，需同时调整 e2e 对 `next start` 的使用。
+
 ## E2E 与假件（`e2e/`）
 
 - `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020）、`npm run build && next start -p 3100`（client secret 用测试值 `e2e-client-secret`）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
-- 假 IdP 用 jose 生成 RS256 密钥，提供 discovery、jwks、authorize（自动同意，302 回 `redirect_uri` 带 `code` 与原 `state`）、token（校验 client 认证与 PKCE S256，支持 refresh_token）、end_session（只回跳固定的 `FAKE_IDP_POST_LOGOUT_URI`）。固定用户 alice / Alice Admin。假 service 用假 IdP 的 JWKS 校验 Bearer（签名、`iss`、`azp`），`GET /api/v1/me` 返回固定用户。
+- 假 IdP 用 jose 生成 RS256 密钥，行为：
+  - discovery、jwks；
+  - authorize：无 IdP 会话 cookie 时返回**登录表单**（固定测试账号 `alice` / `alice-pw`，仅测试用；其他账号或错误密码停留在表单并显示"用户名或密码错误"），成功后写 IdP 会话 cookie 并 302 回 `redirect_uri`（带 `code` 与原 `state`）；已有 IdP 会话则自动放行（模拟 SSO）；
+  - token：校验 client 认证与 PKCE S256；访问令牌有效期由 `FAKE_IDP_ACCESS_TOKEN_TTL` 控制（e2e 设为 10 秒）；refresh_token 轮换，IdP 会话结束后返回 `invalid_grant`；
+  - end_session：清除 IdP 会话，只回跳固定的 `FAKE_IDP_POST_LOGOUT_URI`；
+  - **测试控制端点（POST）**：`/__test/reset`（清空会话与不可用开关）、`/__test/end-sessions`（结束所有 IdP 会话，模拟 Keycloak 管理端结束会话）、`/__test/unavailable?on=1|0`（token/refresh 端点断开连接，模拟 IdP 不可达）。
+  - 固定用户 Alice Admin。假 service 用假 IdP 的 JWKS 校验 Bearer（签名、`iss`、`azp`），`GET /api/v1/me` 返回固定用户。
 - 这两个脚本**只用于测试**，不得在生产路径引用。后续 T032/T049/T058 可复用；需要"再次登录必须输入凭据"或"Keycloak 端结束会话"的场景时，在假 IdP 上扩展（例如增加登录表单与会话开关）。
-- 用例：`e2e/layout.spec.ts`（1280/1440/1920 三种宽度，无横向滚动）、`e2e/a11y.spec.ts`（axe 无 serious/critical、键盘流程）。公共步骤见 `e2e/support/helpers.ts`。
+- 用例：`e2e/login.spec.ts`（错误凭据、登录、刷新/新标签页免登录）、`e2e/logout.spec.ts`（退出落在 `/login`、后退与直接访问被拦、再次登录需凭据）、`e2e/expiry.spec.ts`（IdP 端结束会话、IdP 不可达时 503 与恢复）、`e2e/layout.spec.ts`（1280/1440/1920 三种宽度，无横向滚动）、`e2e/a11y.spec.ts`（axe 无 serious/critical、键盘流程）。公共步骤见 `e2e/support/helpers.ts`。
 
 ## 后期窄屏适配指南
 

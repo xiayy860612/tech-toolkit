@@ -11,7 +11,8 @@
     "build": "next build",
     "start": "next start",
     "e2e": "playwright test",
-    "gen:api": "openapi-typescript ../../specs/002-platform-oidc-login/contracts/platform-service-api.yaml -o src/lib/service-client/types.generated.ts"
+    "gen:api": "openapi-typescript ../../specs/002-platform-oidc-login/contracts/platform-service-api.yaml -o src/lib/service-client/types.generated.ts",
+    "security:check": "bash scripts/security-check.sh"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

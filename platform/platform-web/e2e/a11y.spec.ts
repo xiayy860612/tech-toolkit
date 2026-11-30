@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { login } from "./support/helpers";
+import { idpControl, login } from "./support/helpers";
 
 async function expectNoSeriousViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
@@ -9,6 +9,7 @@ async function expectNoSeriousViolations(page: Page) {
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
+test.beforeEach(() => idpControl("reset"));
 
 test("登录入口页无 serious/critical 违规", async ({ page }) => {
   await page.goto("/login");
@@ -30,6 +31,11 @@ test("键盘可完成：登录入口 → 登录 → 头像菜单 → 退出确�
   await page.goto("/");
   await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
   await page.getByRole("link", { name: "使用 Keycloak 登录" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByLabel("用户名").focus();
+  await page.keyboard.type("alice");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("alice-pw");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: /欢迎回来，Alice Admin/ })).toBeVisible();
 
