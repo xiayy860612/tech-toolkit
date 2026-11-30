@@ -53,7 +53,7 @@ PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... mvn spring-boot:
 
 | 变量 | 含义 | 生产值示例 |
 |---|---|---|
-| `PLATFORM_OIDC_ISSUER_URI` | 唯一接受的 `iss`，同时用于发现 JWKS | `https://oidc.s2u2m.com/realms/master` |
+| `PLATFORM_OIDC_ISSUER_URI` | 唯一接受的 `iss`，同时用于发现 JWKS | `https://oidc.s2u2m.com/realms/s2u2m` |
 | `PLATFORM_OIDC_AUTHORIZED_PARTY` | 唯一接受的 `azp`（申请令牌的客户端） | `s2u2m-platform` |
 
 任一缺失或为空，服务启动失败。不得把真实值、令牌写入仓库或日志。
@@ -61,7 +61,7 @@ PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... mvn spring-boot:
 ## 已知限制
 
 - `azp` 只能证明令牌由 Platform 客户端申请，**不是**受众（`aud`）校验；将来多个客户端调用本服务时，应在 Keycloak 加 audience mapper 并改校验 `aud`（research R7）。
-- realm 为 `master` 时，该 realm 的任何用户只要通过 Platform 客户端登录都能通过校验；暂无角色检查（spec Assumptions）。
+- 该 realm（`s2u2m`）的任何用户只要通过 Platform 客户端登录都能通过校验；暂无角色检查（以后可在令牌 claim 上做授权）。
 - Keycloak 侧会话结束或用户被禁用后，已签发的访问令牌在过期前仍有效（延迟最长为访问令牌有效期，research R5）。
 - JWKS 由 Spring 缓存并按需刷新；issuer 不可达时请求得到 401 之外的服务端错误而非通过。
 - 仅内网可达，不被浏览器直接调用。

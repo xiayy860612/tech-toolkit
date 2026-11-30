@@ -42,7 +42,7 @@
 
 **Acceptance Scenarios**：
 
-1. **Given** 用户未登录，**When** 打开后台任意页面地址，**Then** 被引导到 Keycloak 登录页，而不是看到后台内容。
+1. **Given** 用户未登录，**When** 打开后台任意页面地址，**Then** 被引导到 Platform 自己的登录页（专门页面），而不是看到后台内容；登录页提供"使用 Keycloak 登录"入口，用户点击后才跳转到 Keycloak 登录页。
 2. **Given** 用户在 Keycloak 登录页输入正确凭据，**When** 登录成功，**Then** 回到后台并看到首页，且返回前所访问的页面（如有）被保留为落地页。
 3. **Given** 用户已登录，**When** 刷新页面或新开标签页访问后台，**Then** 无需再次输入凭据，直接看到后台内容。
 4. **Given** 用户在 Keycloak 登录页输入错误凭据，**When** 提交，**Then** 停留在 Keycloak 登录页并看到其给出的错误提示，不会进入后台。
@@ -62,7 +62,7 @@
 
 1. **Given** 用户已登录，**When** 打开头像菜单并点击"退出登录"，**Then** 出现确认提示，可选择"取消"或"确认退出"。
 2. **Given** 确认提示已出现，**When** 点击"取消"，**Then** 提示关闭，用户仍保持登录并停留在当前页面。
-3. **Given** 确认提示已出现，**When** 点击"确认退出"，**Then** 后台登录状态结束，Keycloak 上的会话也被结束，用户回到登录入口。
+3. **Given** 确认提示已出现，**When** 点击"确认退出"，**Then** 后台登录状态结束，Keycloak 上的会话也被结束，用户回到 Platform 登录页（不是直接跳到 Keycloak）。
 4. **Given** 用户刚退出，**When** 使用浏览器后退按钮或直接访问后台地址，**Then** 看不到后台受保护内容，而是被引导重新登录。
 5. **Given** 用户刚退出，**When** 再次进入 Keycloak 登录，**Then** 需要重新输入凭据（不会被静默登录）。
 
@@ -115,7 +115,7 @@
 
 **登录**
 
-- **FR-001**：系统 MUST 在用户未登录时，将对后台受保护页面的任何访问引导到 Keycloak 登录页。
+- **FR-001**：系统 MUST 在用户未登录时，将对后台受保护页面的任何访问引导到 Platform 的登录页（并带上原访问路径）；登录页 MUST 提供"使用 Keycloak 登录"入口，用户点击后才跳转到 Keycloak 登录页，系统 MUST NOT 在登录页之前自动跳转到 Keycloak。已登录用户访问登录页时 MUST 直接进入原访问路径（缺省首页）。登录页为后期接入其他身份提供方预留位置。
 - **FR-002**：系统 MUST 通过标准的 OpenID Connect 授权码流程与 Keycloak 完成登录；Platform 的任何页面与接口 MUST NOT 接收、传输或存储用户密码。
 - **FR-003**：系统 MUST 在登录成功后将用户带回其最初想访问的页面；没有最初页面时进入首页。
 - **FR-004**：系统 MUST 校验登录返回的请求确实由本系统发起且未被篡改、未过期，校验失败时拒绝登录并给出可重试的提示。
@@ -134,9 +134,9 @@
 **退出**
 
 - **FR-012**：已登录用户 MUST 能从头像菜单发起退出，退出前显示确认提示，提供"取消"与"确认退出"。
-- **FR-013**：确认退出后，系统 MUST 同时结束 Platform 自身的登录状态与 Keycloak 上对应的会话，并回到登录入口。
+- **FR-013**：确认退出后，系统 MUST 同时结束 Platform 自身的登录状态与 Keycloak 上对应的会话，并回到 Platform 登录页。
 - **FR-014**：退出后，系统 MUST NOT 允许通过浏览器后退或直接访问地址看到受保护内容；再次登录 MUST 需要重新输入凭据。
-- **FR-015**：退出完成后的回跳地址 MUST 仅限预先登记的 Platform 地址，不允许由外部请求指定任意地址。
+- **FR-015**：退出完成后的回跳地址 MUST 仅限预先登记的 Platform 地址，不允许由外部请求指定任意地址。回跳到 Platform 地址后，因用户已退出，会被引导到登录页。
 
 **界面与自适应**
 
@@ -174,8 +174,8 @@
 
 ## Assumptions
 
-- Keycloak 实例为 `https://oidc.s2u2m.com/`，realm 为 `master`，Platform 的客户端标识（client-id）为 `s2u2m-platform`；这些值只作为默认配置（见 FR-020），不写死在代码中。realm 与客户端登记、至少一个测试账号需已可用。
-- 风险提示：`master` 是 Keycloak 自带的管理 realm，其中的账号通常是 Keycloak 管理员。结合"任何 realm 用户可进入"的决定，意味着 master realm 中所有账号都能进入 Platform，且 Platform 的用户与 Keycloak 管理员账号混在一起。本期按用户指定使用 master；后续建议改用独立 realm，或启用角色检查。
+- Keycloak 实例为 `https://oidc.s2u2m.com/`，realm 为 `s2u2m`，Platform 的客户端标识（client-id）为 `s2u2m-platform`；这些值只作为默认配置（见 FR-020），不写死在代码中。realm 与客户端登记、至少一个测试账号需已可用。
+- 风险提示：本期任何能在 `s2u2m` realm 成功登录的账号都能进入 Platform，没有角色检查，所以应通过只给确需进入后台的人开账号来控制范围；后续建议启用角色检查。realm 原为 Keycloak 自带的管理 realm `master`，2026-11-30 起改用独立的 `s2u2m` realm，避免 Keycloak 管理员账号与 Platform 用户混在一起。
 - 客户端登记（回跳地址、退出后回跳地址）由运维在 Keycloak 侧完成，本期给出需要登记的值与步骤。
 - 本期**任何**能在该 realm 成功登录的用户都视为管理员并可进入后台（已确认，见 Clarifications）；基于角色/分组限制谁能进入后台，放在后续特性中（因此本期不实现"无权限"页）。因此应通过 Keycloak 侧只给确需进入后台的人开账号来控制范围。
 - Platform 采用服务端维护登录状态的方式：浏览器只持有一个不可被脚本读取的会话凭据，令牌保存在 platform-web 的服务端部分，不暴露给浏览器页面脚本，也不经浏览器直接调用 platform-service。这是为满足 FR-011 的设计，已按"platform-web 即 BFF、platform-service 是业务服务"确定。

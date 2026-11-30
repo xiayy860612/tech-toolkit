@@ -50,11 +50,11 @@
 ## R7 Keycloak 客户端与令牌受众（需运维确认）
 
 - **决定**：
-  - 客户端 `s2u2m-platform`（`master` realm）配置为**机密客户端**（Client authentication 开启，取 secret）、授权码流程、PKCE S256；Valid redirect URIs：`{PLATFORM_BASE_URL}/auth/callback`；Valid post logout redirect URIs：`{PLATFORM_BASE_URL}/`；本地开发再登记 `http://localhost:3000/...` 同样两条。
-  - platform-service 校验：签名（issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/master`、`exp`/`nbf`，以及自定义断言 `azp` = `s2u2m-platform`（令牌确由 Platform 的客户端申请，满足"颁发给 Platform"）。
+  - 客户端 `s2u2m-platform`（`s2u2m` realm）配置为**机密客户端**（Client authentication 开启，取 secret）、授权码流程、PKCE S256；Valid redirect URIs：`{PLATFORM_BASE_URL}/auth/callback`；Valid post logout redirect URIs：`{PLATFORM_BASE_URL}/`；本地开发再登记 `http://localhost:3000/...` 同样两条。
+  - platform-service 校验：签名（issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/s2u2m`、`exp`/`nbf`，以及自定义断言 `azp` = `s2u2m-platform`（令牌确由 Platform 的客户端申请，满足"颁发给 Platform"）。
 - **待确认**：`s2u2m-platform` 现在是否是机密客户端、有无 secret；secret 只写部署环境变量 `PLATFORM_OIDC_CLIENT_SECRET`。
 - **备选**：在 Keycloak 加 audience mapper，令牌 `aud` 含 `s2u2m-platform-service` 再校验 `aud`（更标准，将来多个客户端调用 service 时推荐；本期需要 Keycloak 额外配置，先用 `azp`）。
-- **风险提示**：realm 为 `master`（Keycloak 管理 realm），见 spec Assumptions；后续建议换独立 realm 或启用角色检查。
+- **风险提示**：本期任何能在 `s2u2m` realm 成功登录的账号都能进入 Platform，没有角色检查，所以应通过只给确需进入后台的人开账号来控制范围；后续建议启用角色检查。realm 原为 Keycloak 自带的管理 realm `master`，2026-11-30 起改用独立的 `s2u2m` realm，避免 Keycloak 管理员账号与 Platform 用户混在一起。issuer 为 `https://oidc.s2u2m.com/realms/s2u2m`。
 
 ## R8 用户展示信息的来源
 

@@ -5,7 +5,7 @@
 ## 前置条件
 
 - Java 21、Maven、Node.js LTS、Docker（端到端测试用的 Keycloak 容器）。
-- 能访问 `https://oidc.s2u2m.com/`；`master` realm 中有客户端 `s2u2m-platform` 和一个测试账号。
+- 能访问 `https://oidc.s2u2m.com/`；`s2u2m` realm 中有客户端 `s2u2m-platform` 和一个测试账号。
 - Keycloak 客户端 `s2u2m-platform`：**Client authentication 已开启、PKCE Method 已设为 S256**（2026-11-29 已在 Keycloak 控制台完成并保存）。仍需运维确认或补齐：
   - Valid redirect URIs 含 `http://localhost:3000/auth/callback`（部署时再加 `{PLATFORM_BASE_URL}/auth/callback`）；
   - Valid post logout redirect URIs 含 `http://localhost:3000/`；
@@ -17,7 +17,7 @@ platform-web：
 
 | 变量 | 说明 | 示例/默认 |
 |---|---|---|
-| `PLATFORM_OIDC_ISSUER_URI` | Keycloak issuer | `https://oidc.s2u2m.com/realms/master` |
+| `PLATFORM_OIDC_ISSUER_URI` | Keycloak issuer | `https://oidc.s2u2m.com/realms/s2u2m` |
 | `PLATFORM_OIDC_CLIENT_ID` | 客户端标识 | `s2u2m-platform` |
 | `PLATFORM_OIDC_CLIENT_SECRET` | 客户端密钥（**必填，不入库**） | — |
 | `PLATFORM_BASE_URL` | 对外地址（回跳与退出后回跳） | `http://localhost:3000` |
@@ -28,7 +28,7 @@ platform-service：
 
 | 变量 | 说明 | 示例/默认 |
 |---|---|---|
-| `PLATFORM_OIDC_ISSUER_URI` | 令牌签发者，用于取 JWKS 与校验 `iss` | `https://oidc.s2u2m.com/realms/master` |
+| `PLATFORM_OIDC_ISSUER_URI` | 令牌签发者，用于取 JWKS 与校验 `iss` | `https://oidc.s2u2m.com/realms/s2u2m` |
 | `PLATFORM_OIDC_AUTHORIZED_PARTY` | 要求的 `azp` | `s2u2m-platform` |
 
 缺少 `PLATFORM_OIDC_CLIENT_SECRET` 时 platform-web 启动即失败。
@@ -44,7 +44,7 @@ cd platform/platform-web && npm install && npm run dev   # 默认 3000，浏览�
 
 | # | 步骤 | 预期（对应） |
 |---|---|---|
-| 1 | 浏览器打开 `http://localhost:3000/` | 被引导到 Keycloak 登录页（FR-001、US1-1） |
+| 1 | 浏览器打开 `http://localhost:3000/` | 被引导到 Platform 登录页 `/login`；点击"使用 Keycloak 登录"后才跳转到 Keycloak 登录页（FR-001、US1-1） |
 | 2 | 输入正确凭据 | 回到首页，顶栏显示姓名首字（FR-008、US1-2、SC-001） |
 | 3 | 刷新、新开标签页 | 不再要求凭据（FR-005、SC-002） |
 | 4 | 在 Keycloak 页输入错误凭据 | 停留在 Keycloak，显示其错误（US1-4） |
@@ -69,5 +69,5 @@ cd platform/platform-web && npm run e2e             # Playwright：真实 Keyclo
 
 - 会话存放在 platform-web 进程内存：重启后需重新登录；只支持单实例（R4）。
 - Keycloak 端会话被结束后，Platform 最迟在 Keycloak 访问令牌有效期内发现（R5）。
-- realm 为 `master`、任何 realm 用户都可进入（spec 的 Assumptions 与风险提示）。
+- realm 为 `s2u2m`；任何能在该 realm 登录的用户都可进入，暂无角色检查（spec 的 Assumptions 与风险提示）。
 - platform-service 用 `azp` 校验令牌的签发对象；将来有多个客户端调用它时应改为在 Keycloak 配置 audience 后校验 `aud`（R7）。

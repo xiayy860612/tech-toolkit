@@ -7,9 +7,9 @@ platform-web 是 **BFF**：服务端部分作为 OIDC 机密客户端（`openid-
 ## 技术栈与目录
 
 - TypeScript 5、Node.js 22、Next.js 15（App Router，`src/`）、React 19、Tailwind CSS 4、shadcn/ui 风格组件（Radix，`radix-ui`）、lucide-react、`openid-client`、zod。
-- 测试：Jest + React Testing Library（组件，jsdom）、Jest node 环境（服务端模块）、MSW（Keycloak 与 platform-service 桩，位于 `tests/support/msw/`）、Playwright（E2E，本轮未实现）。
+- 测试：Jest + React Testing Library（组件，jsdom）、Jest node 环境（服务端模块）、MSW（Keycloak 与 platform-service 桩，位于 `tests/support/msw/`）、Playwright（E2E，使用 `e2e/` 下的假 IdP 与假 service）。
 - 目录：
-  - `src/app/`：`(shell)/`（受保护页面：首页、`not-found`、`[...slug]` 兜底）、`login/`（登录入口与错误提示）、`auth/login`、`auth/callback`（Route Handler）、`api/me`
+  - `src/app/`：`(shell)/`（受保护页面：首页、`not-found`、`[...slug]` 兜底）、`login/`（专门登录页：登录方式列表、`?error=` 提示；已登录访问则重定向到 `returnTo`）、`auth/login`、`auth/callback`（Route Handler）、`api/me`
   - `src/components/`：`ui/`（shadcn 供应商代码，覆盖率排除）、`shell/`（侧边栏、顶栏、当前用户 Provider）、`home/`
   - `src/lib/`：服务端模块一律 `import "server-only"`：`config`、`audit/`、`oidc/`、`session/`、`service-client/`、`security/`、`problem`；`utils.ts` 为浏览器端也用的纯函数
   - `src/middleware.ts`：把原始路径写入 `x-pathname`，供守卫构造 `returnTo`
@@ -54,12 +54,13 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 ## 已知限制
 
 - 会话存放在进程内存、仅支持单实例；重启后所有人需重新登录（research R4）。换共享存储只需实现 `SessionStore`。
-- 本阶段（US1–US3）未实现：E2E、窄屏适配（US4）。
+- 登录流程：未登录访问受保护页面 → 重定向到专门登录页 `/login?returnTo=<原路径>`（`returnTo` 经 `return-to.ts` 校验，非法回落 `/`），用户点击「使用 Keycloak 登录」（`/auth/login?returnTo=…`）后才跳转 Keycloak；退出后 Keycloak 回跳 `{PLATFORM_BASE_URL}/`（固定配置），未登录再被重定向到 `/login?returnTo=%2F`；登录过期提示框的「重新登录」也指向 `/login?returnTo=<当前路径>`。`/auth/login` 路由本身不变。
+- 窄屏适配（手机、平板）本期不做，见下方「后期窄屏适配指南」；对真实 Keycloak 的自动化端到端用例（T032/T049/T058）待补，目前 e2e 使用假 IdP。
 - 会话强制：空闲 `PLATFORM_SESSION_IDLE`、绝对期 `PLATFORM_SESSION_ABSOLUTE` 在每次受保护页面/`/api/*` 请求时检查；访问令牌 30 秒内将过期时用 refresh token 续期，同一会话并发请求只续期一次。
 - Keycloak 端会话结束或用户被禁用后，Platform 最迟在访问令牌有效期内（Keycloak 默认 1 分钟，可调）发现；期间已渲染的页面仍可见。Keycloak 暂不可达导致无法续期时不踢人，`/api/me` 返回 503，恢复后自动正常。
 - 会话与续期的进行中状态都在进程内存、仅支持单实例（research R4、R5）。
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
-- Keycloak 侧会话结束的发现延迟、`master` realm 与 `azp` 校验范围的风险见 spec/research（R5、R7）。
+- Keycloak 侧会话结束的发现延迟、任何 realm 用户可进入与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 
 ## E2E 与假件（`e2e/`）
 

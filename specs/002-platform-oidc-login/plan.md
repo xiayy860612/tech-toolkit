@@ -8,7 +8,7 @@
 
 交付 `platform/` 下两个独立子项目的第一个切片：**登录（OIDC 对接 Keycloak）→ 首页 → 退出**。
 
-- **platform-web 是 BFF**（Backend For Frontend）：一个 Next.js 应用，浏览器页面与服务端部分合一。它的服务端部分作为 OIDC 机密客户端与 Keycloak（`https://oidc.s2u2m.com/realms/master`，client `s2u2m-platform`）完成授权码 + PKCE 登录，令牌只留在服务端，浏览器只持有 `HttpOnly` 会话 cookie；退出时同时结束 Platform 与 Keycloak 会话；并带着用户的访问令牌代表用户调用 platform-service。
+- **platform-web 是 BFF**（Backend For Frontend）：一个 Next.js 应用，浏览器页面与服务端部分合一。它的服务端部分作为 OIDC 机密客户端与 Keycloak（`https://oidc.s2u2m.com/realms/s2u2m`，client `s2u2m-platform`）完成授权码 + PKCE 登录，令牌只留在服务端，浏览器只持有 `HttpOnly` 会话 cookie；退出时同时结束 Platform 与 Keycloak 会话；并带着用户的访问令牌代表用户调用 platform-service。
 - **platform-service 是业务服务**：Spring Boot 资源服务器，只接受 Keycloak 签发的合法 JWT，对 platform-web 提供业务接口。本期仅 `GET /api/v1/me`（由令牌得到当前用户），用来让"令牌校验"在真实调用链上端到端成立，后续管理功能在此基础上增加。它没有登录页、会话、cookie、CSRF。
 - 对外只暴露 platform-web；platform-service 只在内网被 platform-web 访问，浏览器从不直接调用它。
 
@@ -38,7 +38,7 @@
 - 令牌不进入浏览器；日志不含密码、令牌、授权码（SC-007）
 - 空闲 30 分钟、绝对 8 小时（SC-010），由 platform-web 会话执行
 - Keycloak 侧会话结束或用户被禁用后，Platform 最迟在 Keycloak 访问令牌有效期内发现（R5）
-- platform-service 只信任 `https://oidc.s2u2m.com/realms/master` 签发、`azp` 为 `s2u2m-platform` 的令牌（R7）
+- platform-service 只信任 `https://oidc.s2u2m.com/realms/s2u2m` 签发、`azp` 为 `s2u2m-platform` 的令牌（R7）
 - 部署相关值全部来自配置，client-secret 只来自环境变量
 
 **Scale/Scope**: 管理员级用户，同时在线数十量级；3 个界面（登录入口 / 错误提示、首页、退出确认）+ platform-web 4 个浏览器侧端点 + platform-service 1 个业务端点
