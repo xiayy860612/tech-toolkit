@@ -1,3 +1,4 @@
+import { CardGrid } from "@/components/layout/card-grid";
 import { Card, CardContent } from "@/components/ui/card";
 import { SampleBadge } from "./sample-badge";
 
@@ -11,7 +12,7 @@ const STATS = [
 /** 指标卡片网格：auto-fit 弹性列，不写死宽度 */
 export function StatCards() {
   return (
-    <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
+    <CardGrid>
       {STATS.map((s) => (
         <Card key={s.label} className="min-w-0">
           <CardContent className="space-y-2">
@@ -23,6 +24,6 @@ export function StatCards() {
           </CardContent>
         </Card>
       ))}
-    </div>
+    </CardGrid>
   );
 }

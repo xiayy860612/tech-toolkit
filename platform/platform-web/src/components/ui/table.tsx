@@ -1,13 +1,9 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** 表格放在 overflow-x:auto 容器里，窄屏时横向滚动而不撑破页面 */
+/** 横向滚动由 layout/TableContainer 提供 */
 function Table({ className, ...props }: React.ComponentProps<"table">) {
-  return (
-    <div className="w-full overflow-x-auto">
-      <table className={cn("w-full caption-bottom text-sm", className)} {...props} />
-    </div>
-  );
+  return <table className={cn("w-full caption-bottom text-sm", className)} {...props} />;
 }
 function TableHeader(props: React.ComponentProps<"thead">) {
   return <thead {...props} />;

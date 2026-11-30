@@ -14,7 +14,7 @@ platform-web 是 **BFF**：服务端部分作为 OIDC 机密客户端（`openid-
   - `src/lib/`：服务端模块一律 `import "server-only"`：`config`、`audit/`、`oidc/`、`session/`、`service-client/`、`security/`、`problem`；`utils.ts` 为浏览器端也用的纯函数
   - `src/middleware.ts`：把原始路径写入 `x-pathname`，供守卫构造 `returnTo`
   - `src/styles/tokens.css`：设计令牌；布局弹性（flex/grid、`min-width: 0`），不写死整页宽度
-  - `tests/{unit,support}/`、`e2e/`
+  - `tests/{unit,support}/`、`e2e/`（Playwright 用例与假 IdP / 假 service）；`src/components/layout/`（Shell、ContentArea、CardGrid、TableContainer 布局原语）
 
 ## 命令（在 `platform/platform-web/` 下执行）
 
@@ -61,6 +61,24 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
 - Keycloak 侧会话结束的发现延迟、`master` realm 与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 
-## 后期窄屏适配指南（占位）
+## E2E 与假件（`e2e/`）
 
-当前只做桌面形态（≥ 1280px）。窄屏（导航抽屉、单列、表格横向滚动、390px 手机宽度）的设计稿形态与各组件接入点将在 US4 补充：入口为 `src/app/(shell)/layout.tsx`、`src/components/shell/*`、`src/components/home/*`，后期只加窄屏样式与交互，不改数据流。
+- `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020）、`npm run build && next start -p 3100`（client secret 用测试值 `e2e-client-secret`）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
+- 假 IdP 用 jose 生成 RS256 密钥，提供 discovery、jwks、authorize（自动同意，302 回 `redirect_uri` 带 `code` 与原 `state`）、token（校验 client 认证与 PKCE S256，支持 refresh_token）、end_session（只回跳固定的 `FAKE_IDP_POST_LOGOUT_URI`）。固定用户 alice / Alice Admin。假 service 用假 IdP 的 JWKS 校验 Bearer（签名、`iss`、`azp`），`GET /api/v1/me` 返回固定用户。
+- 这两个脚本**只用于测试**，不得在生产路径引用。后续 T032/T049/T058 可复用；需要"再次登录必须输入凭据"或"Keycloak 端结束会话"的场景时，在假 IdP 上扩展（例如增加登录表单与会话开关）。
+- 用例：`e2e/layout.spec.ts`（1280/1440/1920 三种宽度，无横向滚动）、`e2e/a11y.spec.ts`（axe 无 serious/critical、键盘流程）。公共步骤见 `e2e/support/helpers.ts`。
+
+## 后期窄屏适配指南
+
+当前只做桌面形态（≥ 1280px 验证）。结构已按弹性搭好（由 `tests/unit/layout-structure.test.tsx` 守护），后期只加窄屏样式与交互，不改数据流。设计稿窄屏形态（< 900px，手机按 390px 设计）与接入点：
+
+| 设计稿窄屏形态 | 接入点 |
+|---|---|
+| 侧栏变抽屉（默认收起，覆盖在内容之上） | `src/components/layout/shell.tsx`：加抽屉状态与遮罩；`src/components/shell/sidebar.tsx`：窄屏下改为抽屉内容（桌面保持固定 `--sidebar-width`） |
+| 顶栏出现汉堡按钮（aria-label、控制抽屉） | `src/components/shell/topbar.tsx`（左侧新增按钮；搜索框可折叠为图标） |
+| 卡片、图表单列 | `src/components/layout/card-grid.tsx` 已是 `auto-fit/minmax(220px,1fr)`，窄屏自然单列；首页图表与快捷操作的网格在 `src/components/home/home.tsx`（`minmax(320px,1fr)`，窄屏需调小） |
+| 表格横向滚动 | `src/components/layout/table-container.tsx` 已提供 `overflow-x-auto` |
+| 内容区边距收紧 | `src/components/layout/shell.tsx` 的 `<main>` 内边距、`src/components/layout/content-area.tsx` |
+| 登录入口页单列（品牌区在上或隐藏） | `src/app/login/login-view.tsx`（目前左右各占一半） |
+
+窄屏样式用 Tailwind 断点（如 `max-[900px]:`）叠加，避免改动桌面类名；新增窄屏用例放到 Playwright（390px 视口）。

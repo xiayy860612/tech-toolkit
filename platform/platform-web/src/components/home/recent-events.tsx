@@ -1,5 +1,14 @@
+import { TableContainer } from "@/components/layout/table-container";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { SampleBadge } from "./sample-badge";
 
 const EVENTS = [
@@ -16,27 +25,29 @@ export function RecentEvents() {
         <SampleBadge />
       </CardHeader>
       <CardContent>
-        <Table>
-          <TableCaption>最近登录事件</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">用户</TableHead>
-              <TableHead scope="col">来源地址</TableHead>
-              <TableHead scope="col">结果</TableHead>
-              <TableHead scope="col">时间</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {EVENTS.map((e) => (
-              <TableRow key={e.user}>
-                <TableCell className="font-medium">{e.user}</TableCell>
-                <TableCell>{e.ip}</TableCell>
-                <TableCell>{e.result}</TableCell>
-                <TableCell className="text-muted">{e.time}</TableCell>
+        <TableContainer>
+          <Table>
+            <TableCaption>最近登录事件</TableCaption>
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">用户</TableHead>
+                <TableHead scope="col">来源地址</TableHead>
+                <TableHead scope="col">结果</TableHead>
+                <TableHead scope="col">时间</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {EVENTS.map((e) => (
+                <TableRow key={e.user}>
+                  <TableCell className="font-medium">{e.user}</TableCell>
+                  <TableCell>{e.ip}</TableCell>
+                  <TableCell>{e.result}</TableCell>
+                  <TableCell className="text-muted">{e.time}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
       </CardContent>
     </Card>
   );

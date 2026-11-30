@@ -169,15 +169,15 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 ### Tests for User Story 4（先写，确认失败）⚠️
 
-- [ ] T063 [P] [US4] `W/e2e/layout.spec.ts`：1280/1440/1920 三种宽度下登录入口、首页、头像菜单、退出确认框全部可见可点，`document.documentElement.scrollWidth <= clientWidth`
-- [ ] T064 [P] [US4] `W/e2e/a11y.spec.ts`：用 `@axe-core/playwright` 检查登录入口、首页、退出确认框无严重违规；键盘可完成登录入口→菜单→退出的操作（FR-018）
-- [ ] T065 [P] [US4] `W/tests/unit/layout-structure.test.ts`：结构约束检查——Shell 根、导航栏、内容区、卡片网格、表格容器各自是独立组件；样式中不含固定整页宽度（如 `width: 1440px`）；内容区有 `max-width` 且居中
+- [X] T063 [P] [US4] `W/e2e/layout.spec.ts`：1280/1440/1920 三种宽度下登录入口、首页、头像菜单、退出确认框全部可见可点，`document.documentElement.scrollWidth <= clientWidth`
+- [X] T064 [P] [US4] `W/e2e/a11y.spec.ts`：用 `@axe-core/playwright` 检查登录入口、首页、退出确认框无严重违规；键盘可完成登录入口→菜单→退出的操作（FR-018）
+- [X] T065 [P] [US4] `W/tests/unit/layout-structure.test.ts`：结构约束检查——Shell 根、导航栏、内容区、卡片网格、表格容器各自是独立组件；样式中不含固定整页宽度（如 `width: 1440px`）；内容区有 `max-width` 且居中
 
 ### Implementation for User Story 4
 
-- [ ] T066 [US4] 调整 `W/src/app/(shell)/layout.tsx`、`W/src/components/shell/*`、`W/src/components/home/*`：导航栏与内容区弹性布局，卡片网格 `repeat(auto-fit, minmax(220px, 1fr))`，表格放入 `overflow-x: auto` 容器，内容区 `max-width` 居中（桌面形态，不实现窄屏）
-- [ ] T067 [P] [US4] 在 `W/AGENTS.md`「后期窄屏适配指南」写明：设计稿中窄屏形态（导航抽屉、单列、表格横向滚动、390px 手机宽度）与对应组件的接入点，后期只加窄屏样式与交互
-- [ ] T068 [US4] 回归：T063–T065 转绿
+- [X] T066 [US4] 调整 `W/src/app/(shell)/layout.tsx`、`W/src/components/shell/*`、`W/src/components/home/*`：导航栏与内容区弹性布局，卡片网格 `repeat(auto-fit, minmax(220px, 1fr))`，表格放入 `overflow-x: auto` 容器，内容区 `max-width` 居中（桌面形态，不实现窄屏）
+- [X] T067 [P] [US4] 在 `W/AGENTS.md`「后期窄屏适配指南」写明：设计稿中窄屏形态（导航抽屉、单列、表格横向滚动、390px 手机宽度）与对应组件的接入点，后期只加窄屏样式与交互
+- [X] T068 [US4] 回归：T063–T065 转绿
 
 **Checkpoint**: 全部用户故事可独立工作
 
