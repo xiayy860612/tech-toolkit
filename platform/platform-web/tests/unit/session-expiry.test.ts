@@ -99,7 +99,7 @@ describe("接入页面守卫与 /api/*", () => {
     const s = await create();
     ctx(s.id);
     jest.spyOn(Date, "now").mockReturnValue(T0 + 31 * MIN);
-    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /auth/login?returnTo=%2Fusers");
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Fusers");
     expect(await getSessionStore().get(s.id)).toBeNull();
     expect(auditRecords().some((x) => x.event === "session_expired" && x.reason === "idle")).toBe(true);
   });

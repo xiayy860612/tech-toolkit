@@ -56,6 +56,12 @@ describe("POST /auth/logout 成功", () => {
     expect(c.maxAge).toBe(0);
   });
 
+  it("退出后回跳仍固定为 {PLATFORM_BASE_URL}/（由其落到登录页）", async () => {
+    const s = await newSession();
+    const res = await call(GOOD, s.id);
+    expect(new URL((await res.json()).redirectUrl).searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
+  });
+
   it("请求头里的 Host / X-Forwarded-* 不影响回跳地址", async () => {
     const s = await newSession();
     const res = await call({ ...GOOD, "x-forwarded-host": "evil.example", host: "evil.example" }, s.id);

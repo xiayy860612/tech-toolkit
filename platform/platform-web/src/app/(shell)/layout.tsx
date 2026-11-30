@@ -7,7 +7,7 @@ import { SessionExpiredDialog } from "@/components/shell/session-expired-dialog"
 import { Sidebar } from "@/components/shell/sidebar";
 import { requireSession } from "@/lib/session/current";
 
-/** 受保护页面外壳：无会话 → 302 /auth/login?returnTo=<原路径> */
+/** 受保护页面外壳：无会话 → 重定向 /login?returnTo=<原路径> */
 export default async function ShellLayout({ children }: { children: ReactNode }) {
   await requireSession();
   return (

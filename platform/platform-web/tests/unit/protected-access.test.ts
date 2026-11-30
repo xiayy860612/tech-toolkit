@@ -33,19 +33,31 @@ const newSession = () =>
   });
 
 describe("受保护页面守卫", () => {
-  it("无会话 cookie → 302 /auth/login?returnTo=<原路径>", async () => {
+  it("无会话 cookie → 302 /login?returnTo=<原路径>", async () => {
     mockRequestContext({ pathname: "/users?page=2" });
-    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /auth/login?returnTo=%2Fusers%3Fpage%3D2");
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Fusers%3Fpage%3D2");
+  });
+
+  it("未登录访问 / → /login?returnTo=%2F（不再直接跳 /auth/login）", async () => {
+    mockRequestContext({ pathname: "/" });
+    const err = await requireSession().catch((e) => e as Error);
+    expect((err as Error).message).toBe("NEXT_REDIRECT /login?returnTo=%2F");
+    expect((err as Error).message).not.toContain("/auth/login");
+  });
+
+  it.each(["//evil.example", "https://x.example/a", "/\\evil"])("非法路径 %s 的 returnTo 回落 /", async (p) => {
+    mockRequestContext({ pathname: p });
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2F");
   });
 
   it("无路径头时 returnTo 为 /", async () => {
     mockRequestContext({});
-    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /auth/login?returnTo=%2F");
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2F");
   });
 
   it("会话 id 未知（已销毁/伪造）→ 同样重定向", async () => {
     mockRequestContext({ sid: "forged", pathname: "/" });
-    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /auth/login");
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login");
   });
 
   it("有效会话 → 返回会话", async () => {
@@ -56,7 +68,7 @@ describe("受保护页面守卫", () => {
 
   it("(shell) layout 未登录时重定向，已登录时渲染子节点", async () => {
     mockRequestContext({ pathname: "/audit" });
-    await expect(ShellLayout({ children: "x" })).rejects.toThrow("NEXT_REDIRECT /auth/login?returnTo=%2Faudit");
+    await expect(ShellLayout({ children: "x" })).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Faudit");
     const s = await newSession();
     mockRequestContext({ sid: s.id, pathname: "/" });
     expect(await ShellLayout({ children: "x" })).toBeTruthy();

@@ -26,10 +26,10 @@ export function SessionExpiredDialog() {
         <DialogTitle>登录已过期，请重新登录</DialogTitle>
         <DialogDescription>为了账号安全，请重新登录后继续操作。</DialogDescription>
         <div className="mt-6 flex justify-end">
-          {/* /auth/login 是 Route Handler，必须整页跳转 */}
+          {/* 先回到专门登录页，由用户再点击登录 */}
           <a
             ref={linkRef}
-            href={`/auth/login?returnTo=${encodeURIComponent(returnTo)}`} className={buttonVariants({ className: "h-11" })}>
+            href={`/login?returnTo=${encodeURIComponent(returnTo)}`} className={buttonVariants({ className: "h-11" })}>
             重新登录
           </a>
         </div>

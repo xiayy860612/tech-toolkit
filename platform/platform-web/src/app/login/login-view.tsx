@@ -15,7 +15,19 @@ export function messageFor(error: string | undefined): string | null {
   return MESSAGES[(error in MESSAGES ? error : "failed") as ErrorCode];
 }
 
-export function LoginView({ error }: { error?: string }) {
+interface Provider {
+  id: string;
+  label: string;
+  /** /auth/login 是 Route Handler（整页跳转到身份提供方） */
+  href: (returnTo: string) => string;
+}
+
+/** 登录方式列表；以后增加身份提供方，只需在此并列加一项 */
+const PROVIDERS: Provider[] = [
+  { id: "keycloak", label: "使用 Keycloak 登录", href: (rt) => `/auth/login?returnTo=${encodeURIComponent(rt)}` },
+];
+
+export function LoginView({ error, returnTo = "/" }: { error?: string; returnTo?: string }) {
   const message = messageFor(error);
   return (
     <div className="flex min-h-screen">
@@ -26,21 +38,28 @@ export function LoginView({ error }: { error?: string }) {
       <main className="flex min-w-0 flex-1 items-center justify-center bg-surface px-8">
         <div className="w-full max-w-sm space-y-6">
           <h1 className="text-2xl font-semibold">登录管理后台</h1>
-          {message && (
+          {message ? (
             <div role="alert" className="space-y-3 rounded-md bg-[var(--color-danger-bg)] p-4 text-[var(--color-danger-text)]">
               <p className="text-sm font-medium">{message}</p>
-              {/* /auth/login 是 Route Handler（整页跳转到 Keycloak），必须用普通 <a>，不能用客户端导航 */}
-              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href="/auth/login" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <a href={PROVIDERS[0].href(returnTo)} className={buttonVariants({ variant: "outline", size: "sm" })}>
                 重新登录
               </a>
             </div>
-          )}
-          {!message && (
-            // eslint-disable-next-line @next/next/no-html-link-for-pages -- Route Handler，整页跳转
-            <a href="/auth/login" className={buttonVariants({ className: "w-full" })}>
-              使用 Keycloak 登录
-            </a>
+          ) : (
+            <section aria-labelledby="login-methods" className="space-y-3">
+              <h2 id="login-methods" className="text-sm font-medium text-muted">
+                选择登录方式
+              </h2>
+              <ul className="space-y-3">
+                {PROVIDERS.map((p) => (
+                  <li key={p.id}>
+                    <a href={p.href(returnTo)} className={buttonVariants({ className: "h-11 w-full" })}>
+                      {p.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       </main>

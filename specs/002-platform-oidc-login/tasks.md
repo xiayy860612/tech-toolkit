@@ -197,6 +197,27 @@ description: "平台管理后台（Platform）登录与退出——任务清单"
 
 ---
 
+## Phase 8: 需求变更——专门登录页（2026-11-30，FR-001、FR-013、FR-015）
+
+**变更**：未登录不再直接跳 Keycloak，而是先到 Platform 的专门登录页 `/login`，在页面点"使用 Keycloak 登录"后才跳转；退出成功后同样回到登录页。**不需要改 Keycloak 配置**：退出后回跳地址仍是 `{PLATFORM_BASE_URL}/`，未登录时 `/` 会重定向到 `/login`。
+
+### Tests（先写，确认失败）⚠️
+
+- [X] T076 [P] [US1] 修改 `W/tests/unit/protected-access.test.ts`：未登录访问任何受保护页面→重定向到 `/login?returnTo=<原路径>`（returnTo 经 `return-to.ts` 校验，非法值回落 `/`），**不再**直接重定向到 `/auth/login`
+- [X] T077 [P] [US1] 修改 `W/src/app/login/__tests__/login-page.test.tsx`：登录页含"使用 Keycloak 登录"按钮，链接为 `/auth/login?returnTo=<校验后的 returnTo>`；页面渲染时**不**自动跳转；`?error=` 提示保留；已登录访问 `/login` 重定向到 returnTo（缺省 `/`）
+- [X] T078 [P] [US3] 修改 `W/src/app/__tests__/session-expired.test.tsx`：过期提示框的"重新登录"入口指向 `/login?returnTo=<当前路径>`
+- [X] T079 [P] [US2] 在 `W/tests/unit/logout.test.ts` 补充：退出的 `redirectUrl` 仍含固定的 `post_logout_redirect_uri={PLATFORM_BASE_URL}/`；并在 `protected-access.test.ts` 新增未登录访问 `/` 得到 `/login?returnTo=%2F`，保证退出后落在登录页
+
+### Implementation
+
+- [X] T080 [US1] 修改 `W/src/lib/session/current.ts`（受保护页面守卫）：未登录/过期重定向到 `/login?returnTo=<原路径>`（依赖 T076）
+- [X] T081 [US1] 修改 `W/src/app/login/page.tsx` 与 `login-view.tsx`：接收并校验 `returnTo`；"使用 Keycloak 登录"按钮指向 `/auth/login?returnTo=…`；已登录时服务端重定向到 returnTo；设计稿登录页的"选择登录方式"布局为后期多身份提供方留位（依赖 T077）
+- [X] T082 [US3] 修改 `W/src/components/shell/session-expired-dialog.tsx`：重新登录入口改为 `/login?returnTo=…`（依赖 T078）
+- [X] T083 [P] 更新 e2e 公共步骤 `W/e2e/support/helpers.ts` 与 `layout.spec.ts`、`a11y.spec.ts`：登录步骤改为"打开受保护页 → 到达 `/login` → 点击"使用 Keycloak 登录"→ 回到首页"，并补充 `/login` 页在三种桌面宽度下无横向滚动与 axe 通过
+- [X] T084 在 `W/AGENTS.md` 与 `specs/002-platform-oidc-login/quickstart.md` 场景 7（退出后回到登录页）同步；回归：lint、typecheck、`npm run test:cov`（≥ 90%）、build、`npm run e2e` 全部通过
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase 依赖

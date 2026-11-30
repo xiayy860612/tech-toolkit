@@ -12,6 +12,20 @@ for (const width of WIDTHS) {
       await noHorizontalOverflow(page);
     });
 
+    test("未登录访问受保护页停在 /login，不自动跳转；登录后回到原页面", async ({ page }) => {
+      await page.goto("/");
+      await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
+      await page.waitForTimeout(500);
+      await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
+      await expect(page.getByText("选择登录方式")).toBeVisible();
+      await noHorizontalOverflow(page);
+      await page.getByRole("link", { name: "使用 Keycloak 登录" }).click();
+      await expect(page).toHaveURL(`${new URL(page.url()).origin}/`);
+      await expect(page.getByRole("heading", { name: /欢迎回来，Alice Admin/ })).toBeVisible();
+      await page.goto("/login");
+      await expect(page).toHaveURL(/\/$/); // 已登录访问 /login 回到首页
+    });
+
     test("首页、头像菜单、退出确认框可见可点且无横向滚动", async ({ page }) => {
       await login(page);
       await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible();

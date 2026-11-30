@@ -86,8 +86,8 @@ paths:
                 type: object
                 properties: { status: { type: string, enum: [ok] } }
 x-page-behavior:
-  protected-pages: 未登录访问任何受保护页面 → 302 `/auth/login?returnTo=<原路径>`；已登录 → 渲染页面。
-  login-page: "`/login`：登录入口与错误提示；`?error=<code>` 显示对应中文提示和重新登录按钮。"
+  protected-pages: 未登录访问任何受保护页面 → 重定向到 `/login?returnTo=<原路径>`（不直接跳 Keycloak）；已登录 → 渲染页面。
+  login-page: "`/login`：Platform 的专门登录页，提供“使用 Keycloak 登录”按钮（链接到 `/auth/login?returnTo=<校验后的 returnTo>`，点击后才跳转 Keycloak）；`?error=<code>` 显示对应中文提示；已登录访问 → 重定向到 returnTo（缺省 `/`）。退出后 `post_logout_redirect_uri` 为 `/`，因未登录会落到此页。"
 components:
   schemas:
     Me:

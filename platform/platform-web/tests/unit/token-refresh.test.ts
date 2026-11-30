@@ -174,12 +174,12 @@ describe("续期接入 /api/me 与页面守卫", () => {
     expect(rec.reason).toBe("service_rejected");
   });
 
-  it("页面守卫：续期被拒 → 302 /auth/login?returnTo=…", async () => {
+  it("页面守卫：续期被拒 → 302 /login?returnTo=…", async () => {
     kc.mode = "invalid_grant";
     const s = await create(5_000);
     (cookies as jest.Mock).mockResolvedValue({ get: () => ({ value: s.id }) });
     (headers as jest.Mock).mockResolvedValue(new Headers({ "x-pathname": "/users" }));
-    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /auth/login?returnTo=%2Fusers");
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Fusers");
   });
 
   it("页面守卫：Keycloak 暂不可达时不踢人，仍渲染（由前端 503 提示重试）", async () => {

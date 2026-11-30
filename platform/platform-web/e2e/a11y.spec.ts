@@ -27,7 +27,8 @@ test("首页与退出确认框无 serious/critical 违规", async ({ page }) => 
 });
 
 test("键盘可完成：登录入口 → 登录 → 头像菜单 → 退出确认框", async ({ page }) => {
-  await page.goto("/login");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
   await page.getByRole("link", { name: "使用 Keycloak 登录" }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: /欢迎回来，Alice Admin/ })).toBeVisible();

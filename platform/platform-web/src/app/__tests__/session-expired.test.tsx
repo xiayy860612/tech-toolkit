@@ -23,7 +23,7 @@ describe("apiFetch 与 SessionExpiredDialog", () => {
     expect(dialog).toHaveTextContent("登录已过期，请重新登录");
     expect(screen.getByRole("link", { name: "重新登录" })).toHaveAttribute(
       "href",
-      `/auth/login?returnTo=${encodeURIComponent("/users?page=2")}`,
+      `/login?returnTo=${encodeURIComponent("/users?page=2")}`,
     );
     // 不显示技术性细节
     expect(dialog.textContent).not.toMatch(/401|session_expired|unauthenticated|problem/i);
