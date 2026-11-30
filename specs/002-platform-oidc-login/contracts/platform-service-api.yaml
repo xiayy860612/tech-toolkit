@@ -23,7 +23,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401":
-          description: 缺少令牌，或令牌无效（过期、错误签发者、错误 azp、签名错误）；带 `WWW-Authenticate: Bearer`
+          description: "缺少令牌，或令牌无效（过期、错误签发者、错误 azp、签名错误）；带 `WWW-Authenticate: Bearer`"
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
