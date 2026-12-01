@@ -4,18 +4,19 @@ import { setupServer } from "msw/node";
 import { POST } from "@/app/auth/logout/route";
 import { isSameOrigin } from "@/lib/security/same-origin";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
-import { getSessionStore } from "@/lib/session/store";
-import { IDP_LOGOUT, createOidcStub } from "../support/msw/service";
+import { IDP_LOGOUT, createServiceStub } from "../support/msw/service";
 
-const kc = createOidcStub();
+const svc = createServiceStub();
 const server = setupServer();
 beforeAll(() => {
-  server.use(...(kc.handlers as never[]));
+  server.use(...(svc.handlers as never[]));
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
-  kc.mode = "ok";
-  kc.logoutRequests = [];
+  svc.mode = "ok";
+  svc.logoutRequests.length = 0;
+  svc.sessions.clear();
+  svc.sessions.set("sid-1", "user-1");
   jest.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -23,84 +24,67 @@ afterAll(() => server.close());
 
 const GOOD = { origin: "http://localhost:3000", "sec-fetch-site": "same-origin", "x-requested-with": "platform-web" };
 
-const newSession = () =>
-  getSessionStore().create({
-    sub: "user-1",
-    createdAt: new Date().toISOString(),
-    lastAccessedAt: new Date().toISOString(),
-    accessToken: "at-secret",
-    accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-    refreshToken: "rt-secret",
-    idToken: "idt-secret",
-  });
-
 const call = (headers: Record<string, string>, sid?: string, url = "http://localhost:3000/auth/logout") =>
   POST(new NextRequest(url, { method: "POST", headers: { ...headers, ...(sid ? { cookie: `${SESSION_COOKIE}=${sid}` } : {}) } }));
 
+const auditEvents = () => (console.info as jest.Mock).mock.calls.map((c) => JSON.parse(c[0] as string));
+
 describe("POST /auth/logout 成功", () => {
-  it("销毁会话、清除 cookie、向 service 取 end_session 地址（固定回跳）", async () => {
-    const s = await newSession();
-    const res = await call(GOOD, s.id, "http://localhost:3000/auth/logout?post_logout_redirect_uri=https://evil.example");
+  it("让 service 销毁会话、清除 cookie、跳转 IdP end_session（回跳固定）", async () => {
+    const res = await call(GOOD, "sid-1", "http://localhost:3000/auth/logout?post_logout_redirect_uri=https://evil.example");
     expect(res.status).toBe(200);
     const { redirectUrl } = await res.json();
     const u = new URL(redirectUrl);
     expect(`${u.origin}${u.pathname}`).toBe(IDP_LOGOUT);
-    expect(u.searchParams.get("id_token_hint")).toBe("idt-secret");
     expect(u.searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
     expect(redirectUrl).not.toContain("evil");
-    expect(kc.logoutRequests).toEqual([{ postLogoutRedirectUri: "http://localhost:3000/", idToken: "idt-secret" }]);
-    expect(await getSessionStore().get(s.id)).toBeNull();
+    expect(svc.logoutRequests).toEqual([{ authorization: "Session sid-1", body: { postLogoutRedirectUri: "http://localhost:3000/" } }]);
+    expect(svc.sessions.has("sid-1")).toBe(false);
     const c = res.cookies.get(SESSION_COOKIE)!;
     expect(c.value).toBe("");
     expect(c.maxAge).toBe(0);
   });
 
-  it("退出后回跳仍固定为 {PLATFORM_BASE_URL}/（由其落到登录页）", async () => {
-    const s = await newSession();
-    const res = await call(GOOD, s.id);
-    expect(new URL((await res.json()).redirectUrl).searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
-  });
-
   it("请求头里的 Host / X-Forwarded-* 不影响回跳地址", async () => {
-    const s = await newSession();
-    const res = await call({ ...GOOD, "x-forwarded-host": "evil.example", host: "evil.example" }, s.id);
+    const res = await call({ ...GOOD, "x-forwarded-host": "evil.example", host: "evil.example" }, "sid-1");
     expect(new URL((await res.json()).redirectUrl).searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
   });
 
-  it("记录 logout 审计事件，不含令牌", async () => {
-    const s = await newSession();
-    await call(GOOD, s.id);
-    const line = (console.info as jest.Mock).mock.calls.map((c) => c[0] as string).find((l) => l.includes("logout"))!;
-    expect(JSON.parse(line)).toMatchObject({ event: "logout", sub: "user-1" });
-    for (const t of ["at-secret", "rt-secret", "idt-secret"]) expect(line).not.toContain(t);
-  });
-
-  it("会话没有 idToken 时不带 id_token_hint", async () => {
-    const s = await getSessionStore().create({
-      sub: "u", createdAt: new Date().toISOString(), lastAccessedAt: new Date().toISOString(),
-      accessToken: "a", accessTokenExpiresAt: new Date().toISOString(),
-    });
-    const res = await call(GOOD, s.id);
-    expect(new URL((await res.json()).redirectUrl).searchParams.has("id_token_hint")).toBe(false);
+  it("记录 logout 审计事件，不含会话 id", async () => {
+    await call(GOOD, "sid-1");
+    const rec = auditEvents().find((r) => r.event === "logout")!;
+    expect(rec).toMatchObject({ event: "logout" });
+    expect(rec.reason).toBeUndefined();
+    expect(JSON.stringify(auditEvents())).not.toContain("sid-1");
   });
 });
 
 describe("POST /auth/logout 幂等与失败", () => {
-  it.each([undefined, "forged"])("未登录(sid=%s) → 200 且 redirectUrl 为 /login", async (sid) => {
-    const res = await call(GOOD, sid);
+  it("未登录（无 cookie）→ 200 且 redirectUrl 为 /login，不调用 service", async () => {
+    const res = await call(GOOD);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ redirectUrl: "/login" });
+    expect(svc.logoutRequests).toEqual([]);
   });
 
-  it("service 不可达 → 503 service_unavailable，会话保留", async () => {
-    const s = await newSession();
-    kc.mode = "down";
-    const res = await call(GOOD, s.id);
-    expect(res.status).toBe(503);
-    expect(res.headers.get("content-type")).toContain("application/problem+json");
-    expect(await res.json()).toMatchObject({ code: "service_unavailable" });
-    expect(await getSessionStore().get(s.id)).not.toBeNull();
+  it("会话 id 在 service 里已不存在 → 仍 200（service 幂等），并清除 cookie", async () => {
+    const res = await call(GOOD, "forged");
+    expect(res.status).toBe(200);
+    expect(new URL((await res.json()).redirectUrl).origin).toBe("https://idp.test");
+    expect(res.cookies.get(SESSION_COOKIE)!.maxAge).toBe(0);
   });
+
+  it.each(["down", "server_error", "bad_request"] as const)(
+    "service %s → 仍清除 cookie 并回 /login，不让用户卡在已登录状态；审计记原因",
+    async (mode) => {
+      svc.mode = mode;
+      const res = await call(GOOD, "sid-1");
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ redirectUrl: "/login" });
+      expect(res.cookies.get(SESSION_COOKIE)!.maxAge).toBe(0);
+      expect(auditEvents().find((r) => r.event === "logout")).toMatchObject({ reason: "service_unavailable" });
+    },
+  );
 });
 
 describe("POST /auth/logout CSRF 防护", () => {
@@ -112,12 +96,11 @@ describe("POST /auth/logout CSRF 防护", () => {
     ["Sec-Fetch-Site=same-site", { ...GOOD, "sec-fetch-site": "same-site" }],
     ["Origin 与 Sec-Fetch-Site 都缺", { "x-requested-with": "platform-web" }],
   ])("%s → 403 csrf_failed，会话不受影响", async (_n, headers) => {
-    const s = await newSession();
-    const res = await call(headers, s.id);
+    const res = await call(headers, "sid-1");
     expect(res.status).toBe(403);
     expect(res.headers.get("content-type")).toContain("application/problem+json");
     expect(await res.json()).toMatchObject({ status: 403, code: "csrf_failed" });
-    expect(await getSessionStore().get(s.id)).not.toBeNull();
+    expect(svc.sessions.has("sid-1")).toBe(true); // 会话不受影响
   });
 });
 

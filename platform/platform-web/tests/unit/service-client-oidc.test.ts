@@ -1,10 +1,10 @@
 /** @jest-environment node */
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import { OidcServiceError, buildLogoutUrl, exchangeCode, refreshTokens, startLogin } from "@/lib/service-client/oidc";
-import { REDIRECT_URI, SERVICE_URL, createOidcStub } from "../support/msw/service";
+import { OidcServiceError, createSession, logoutSession, startLogin } from "@/lib/service-client/oidc";
+import { POST_LOGOUT_URI, REDIRECT_URI, SERVICE_URL, createServiceStub } from "../support/msw/service";
 
-const svc = createOidcStub();
+const svc = createServiceStub();
 const server = setupServer();
 beforeAll(() => {
   server.use(...(svc.handlers as never[]));
@@ -12,7 +12,6 @@ beforeAll(() => {
 });
 beforeEach(() => {
   svc.mode = "ok";
-  svc.refreshTokens.add("rt-known");
 });
 afterEach(() => server.resetHandlers(...(svc.handlers as never[])));
 afterAll(() => server.close());
@@ -59,57 +58,47 @@ describe("startLogin", () => {
   });
 });
 
-describe("exchangeCode", () => {
-  it("缺少 sub 的响应视为不可用", async () => {
-    server.use(http.post(`${SERVICE_URL}/api/v1/oidc/token`, () => HttpResponse.json({ accessToken: "a", expiresIn: 60 })));
-    expect(await kindOf(exchangeCode({ attempt: "x", code: "c", state: "s" }))).toBe("unavailable");
-  });
-
-  it("映射为 expiresInSeconds", async () => {
+describe("createSession", () => {
+  it("POST /api/v1/oidc/session，只返回不透明会话 id 与 sub（没有任何令牌）", async () => {
     server.use(
-      http.post(`${SERVICE_URL}/api/v1/oidc/token`, () =>
-        HttpResponse.json({ sub: "u", accessToken: "a", refreshToken: "r", idToken: "i", expiresIn: 60 }),
+      http.post(`${SERVICE_URL}/api/v1/oidc/session`, () =>
+        HttpResponse.json({ sessionId: "sid-1", sub: "u", accessToken: "leak", refreshToken: "leak" }),
       ),
     );
-    expect(await exchangeCode({ attempt: "x", code: "c", state: "s" })).toEqual({
-      sub: "u",
-      accessToken: "a",
-      refreshToken: "r",
-      idToken: "i",
-      expiresInSeconds: 60,
-    });
+    const r = await createSession({ attempt: "x", code: "c", state: "s" });
+    expect(r).toEqual({ sessionId: "sid-1", sub: "u" });
+    expect(JSON.stringify(r)).not.toContain("leak");
   });
 
-  it("service 401 → rejected", async () => {
-    server.use(http.post(`${SERVICE_URL}/api/v1/oidc/token`, () => new HttpResponse(null, { status: 401 })));
-    expect(await kindOf(exchangeCode({ attempt: "x", code: "c", state: "s" }))).toBe("rejected");
-  });
-});
-
-describe("refreshTokens", () => {
-  it("成功返回新令牌；可省略 refreshToken / idToken", async () => {
-    server.use(http.post(`${SERVICE_URL}/api/v1/oidc/refresh`, () => HttpResponse.json({ accessToken: "a2", expiresIn: 30 })));
-    expect(await refreshTokens("rt-known")).toEqual({ accessToken: "a2", refreshToken: undefined, idToken: undefined, expiresInSeconds: 30 });
+  it("缺少 sessionId 的响应视为不可用", async () => {
+    server.use(http.post(`${SERVICE_URL}/api/v1/oidc/session`, () => HttpResponse.json({ sub: "u" })));
+    expect(await kindOf(createSession({ attempt: "x", code: "c", state: "s" }))).toBe("unavailable");
   });
 
-  it("401 → rejected；502/网络错误 → unavailable", async () => {
-    svc.mode = "rejected";
-    expect(await kindOf(refreshTokens("rt-known"))).toBe("rejected");
+  it("service 401 → rejected；400 → bad_request；502 → unavailable", async () => {
+    server.use(http.post(`${SERVICE_URL}/api/v1/oidc/session`, () => new HttpResponse(null, { status: 401 })));
+    expect(await kindOf(createSession({ attempt: "x", code: "c", state: "s" }))).toBe("rejected");
+    server.resetHandlers(...(svc.handlers as never[]));
+    svc.mode = "bad_request";
+    expect(await kindOf(createSession({ attempt: "x", code: "c", state: "s" }))).toBe("bad_request");
     svc.mode = "server_error";
-    expect(await kindOf(refreshTokens("rt-known"))).toBe("unavailable");
-    svc.mode = "down";
-    expect(await kindOf(refreshTokens("rt-known"))).toBe("unavailable");
+    expect(await kindOf(createSession({ attempt: "x", code: "c", state: "s" }))).toBe("unavailable");
   });
 });
 
-describe("buildLogoutUrl", () => {
-  it("带 id_token_hint 与固定回跳", async () => {
-    const url = new URL(await buildLogoutUrl("http://localhost:3000/", "idt-1"));
-    expect(url.searchParams.get("id_token_hint")).toBe("idt-1");
-    expect(url.searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
+describe("logoutSession", () => {
+  it("带 Authorization: Session <id> 与固定回跳，返回 end_session 地址", async () => {
+    svc.sessions.set("sid-9", "user-1");
+    svc.logoutRequests.length = 0;
+    const url = new URL(await logoutSession("sid-9", POST_LOGOUT_URI));
+    expect(url.searchParams.get("post_logout_redirect_uri")).toBe(POST_LOGOUT_URI);
+    expect(svc.logoutRequests).toEqual([{ authorization: "Session sid-9", body: { postLogoutRedirectUri: POST_LOGOUT_URI } }]);
+    expect(svc.sessions.has("sid-9")).toBe(false);
   });
 
-  it("service 拒绝（400）→ bad_request", async () => {
-    expect(await kindOf(buildLogoutUrl("https://evil.example/"))).toBe("bad_request");
+  it("service 拒绝回跳地址（400）→ bad_request；不可达 → unavailable", async () => {
+    expect(await kindOf(logoutSession("sid-9", "https://evil.example/"))).toBe("bad_request");
+    svc.mode = "down";
+    expect(await kindOf(logoutSession("sid-9", POST_LOGOUT_URI))).toBe("unavailable");
   });
 });

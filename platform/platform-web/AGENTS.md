@@ -2,7 +2,7 @@
 
 遵循仓库根 [`AGENTS.md`](../../AGENTS.md)；本文件补充 platform-web 的技术栈、命令与门禁。规格见 [`specs/002-platform-oidc-login/`](../../specs/002-platform-oidc-login/)，契约见其中 `contracts/platform-web-bff.yaml`（浏览器 ↔ web）与 `contracts/platform-service-api.yaml`（web ↔ service）。
 
-platform-web 是 **BFF**，**不持有任何 OIDC 配置或 secret**：登录地址（授权 URL）、授权码换令牌、令牌续期、退出地址都向 platform-service 的 `/api/v1/oidc/*` 要（client secret、issuer、state/nonce/PKCE 只在 service，web 只透传其加密的 `attempt`）；令牌只存在服务端会话里，浏览器只持有 `HttpOnly; SameSite=Lax`（HTTPS 下加 `Secure`）的不透明会话 cookie；服务端带用户访问令牌调用 platform-service。
+platform-web 是 **BFF**，**不持有任何 OIDC 配置或 secret**：登录地址（授权 URL）、授权码换令牌、令牌续期、退出地址都向 platform-service 的 `/api/v1/oidc/*` 要（client secret、issuer、state/nonce/PKCE 只在 service，web 只透传其加密的 `attempt`）；令牌（access/refresh/id）只存在 platform-service 的会话里，**web 从不接触令牌**：登录成功后 service 只返回不透明会话 id，web 把它放进 `HttpOnly; SameSite=Lax`（HTTPS 下加 `Secure`）的会话 cookie，之后用 `Authorization: Session <id>` 调用 service；会话的空闲/绝对期与令牌续期都由 service 执行（spec FR-025/026，research R11）。
 
 ## 技术栈与目录
 
@@ -11,7 +11,7 @@ platform-web 是 **BFF**，**不持有任何 OIDC 配置或 secret**：登录地
 - 目录：
   - `src/app/`：`(shell)/`（受保护页面：首页、`not-found`、`[...slug]` 兜底）、`login/`（专门登录页：登录方式列表、`?error=` 提示；已登录访问则重定向到 `returnTo`）、`auth/login`、`auth/callback`（Route Handler）、`api/me`
   - `src/components/`：`ui/`（shadcn 供应商代码，覆盖率排除）、`shell/`（侧边栏、顶栏、当前用户 Provider）、`home/`
-  - `src/lib/`：服务端模块一律 `import "server-only"`：`config`、`audit/`、`oidc/`、`session/`、`service-client/`、`security/`、`problem`；`utils.ts` 为浏览器端也用的纯函数
+  - `src/lib/`：服务端模块一律 `import "server-only"`：`config`、`audit/`、`oidc/`（LoginAttempt cookie、退出）、`session/`（会话 cookie、向 service 校验会话 `resolve.ts`）、`service-client/`、`security/`、`problem`；`utils.ts` 为浏览器端也用的纯函数
   - `src/middleware.ts`：把原始路径写入 `x-pathname`，供守卫构造 `returnTo`
   - `src/styles/tokens.css`：设计令牌；布局弹性（flex/grid、`min-width: 0`），不写死整页宽度
   - `tests/{unit,support}/`、`e2e/`（Playwright 用例与假 IdP / 假 service）；`src/components/layout/`（Shell、ContentArea、CardGrid、TableContainer 布局原语）
@@ -46,20 +46,19 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 |---|---|---|
 | `PLATFORM_BASE_URL` | 本应用对外地址；用于回调地址与重定向；`https` 时 cookie 带 `Secure` | `http://localhost:3000` |
 | `PLATFORM_SERVICE_URL` | platform-service 内网地址 | `http://localhost:8080` |
-| `PLATFORM_SESSION_IDLE` | 空闲失效时长 | `30m` |
-| `PLATFORM_SESSION_ABSOLUTE` | 绝对失效时长（同时用作会话 cookie 有效期） | `8h` |
 
 ## 已知限制
 
-- 会话存放在进程内存、仅支持单实例；重启后所有人需重新登录（research R4）。换共享存储只需实现 `SessionStore`。
+- 会话存放在 **platform-service 的进程内存**（单实例）；service 重启后所有人需重新登录（research R11）。web 无状态，可水平扩展；换共享存储只需改 service 的 `SessionStore`。会话 cookie 是浏览器会话 cookie（不设 maxAge），过期由 service 回 401 体现。
 - 登录流程：未登录访问受保护页面 → 重定向到专门登录页 `/login?returnTo=<原路径>`（`returnTo` 经 `return-to.ts` 校验，非法回落 `/`），用户点击「使用 Keycloak 登录」（`/auth/login?returnTo=…`）后才跳转 Keycloak；退出后 Keycloak 回跳 `{PLATFORM_BASE_URL}/`（固定配置），未登录再被重定向到 `/login?returnTo=%2F`；登录过期提示框的「重新登录」也指向 `/login?returnTo=<当前路径>`。`/auth/login` 路由本身不变。
 - 窄屏适配（手机、平板）本期不做，见下方「后期窄屏适配指南」；对真实 Keycloak 的自动化端到端用例（T032/T049/T058）待补，目前 e2e 使用假 IdP。
-- 会话强制：空闲 `PLATFORM_SESSION_IDLE`、绝对期 `PLATFORM_SESSION_ABSOLUTE` 在每次受保护页面/`/api/*` 请求时检查；访问令牌 30 秒内将过期时用 refresh token 续期，同一会话并发请求只续期一次。
+- 会话强制由 service 完成（空闲/绝对期、令牌续期）：web 在每次受保护页面/`/api/me` 请求时调 `GET /api/v1/me`，200 → 渲染，401（会话不存在/过期/续期被拒/已销毁）→ 清 cookie、记 `session_expired`、引导登录，502/网络错误 → 保留会话、`/api/me` 返回 503。
 - **权限范围**：任何能在所配 realm（`s2u2m`）登录的用户都可进入，应用内没有角色检查；后续建议启用角色检查（spec Assumptions）。
 - **`azp` 校验的受众范围**：platform-service 只校验令牌 `azp` = `s2u2m-platform`，而非 `aud`；将来有多个客户端调用 service 时应改用 audience mapper（research R7）。
 - **E2E 用假 IdP**：真实 Keycloak 容器版本（tasks T020）延后；假 IdP 无法覆盖真实 Keycloak 的页面与 realm 配置差异。
-- Keycloak 端会话结束或用户被禁用后，Platform 最迟在访问令牌有效期内（Keycloak 默认 1 分钟，可调）发现；期间已渲染的页面仍可见。Keycloak 暂不可达导致无法续期时不踢人，`/api/me` 返回 503，恢复后自动正常。
-- 会话与续期的进行中状态都在进程内存、仅支持单实例（research R4、R5）。
+- Keycloak 端会话结束或用户被禁用后，Platform 最迟在访问令牌有效期内（Keycloak 默认 1 分钟，可调）发现；期间已渲染的页面仍可见。Keycloak 暂不可达导致 service 无法续期时不踢人，`/api/me` 返回 503，恢复后自动正常。
+- 退出时若 service 不可用：仍清除浏览器 cookie 并回 `/login`，但 service 里的会话要等其空闲/绝对期才结束；重新登录总是新会话 id，旧会话不会被复用。登录成功时 web 不会主动销毁旧会话 cookie 对应的 service 会话（同样等其过期）。
+- 审计日志的 `logout` 事件不含 `sub`（web 不再持有会话内容）。
 - 未登录访问受保护页面由服务端 `redirect()` 返回 `307`（Next 对 GET 的临时重定向），语义与契约中的 302 等价。
 - Keycloak 侧会话结束的发现延迟、任何 realm 用户可进入与 `azp` 校验范围的风险见 spec/research（R5、R7）。
 
@@ -73,13 +72,13 @@ docker build -t platform-web .
 docker run --rm -p 3000:3000 --env-file <含下列变量的本地文件> platform-web
 ```
 
-- 运行时需注入：`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`（容器内要指向 platform-service 的内网地址，不能是 `localhost`），以及可选的 `PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`。OIDC 的 issuer、client-id、client secret 与回跳白名单在 platform-service 配置，其白名单须包含 `{PLATFORM_BASE_URL}/auth/callback` 与 `{PLATFORM_BASE_URL}/`。
-- 会话在进程内存，**只能运行一个容器实例**，重启后所有人需重新登录。
+- 运行时需注入：`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`（容器内要指向 platform-service 的内网地址，不能是 `localhost`）。OIDC 的 issuer、client-id、client secret、回跳白名单与会话时长（`PLATFORM_SESSION_IDLE/ABSOLUTE`）都在 platform-service 配置，其白名单须包含 `{PLATFORM_BASE_URL}/auth/callback` 与 `{PLATFORM_BASE_URL}/`。
+- web 容器无状态（会话在 platform-service 内存里；**platform-service 只能运行一个实例**，其重启后所有人需重新登录）。
 - 运行阶段带完整 `node_modules`（`next.config.ts` 运行需要），镜像较大；后续若改用 `output: "standalone"`，需同时调整 e2e 对 `next start` 的使用。
 
 ## E2E 与假件（`e2e/`）
 
-- `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020，实现 `/api/v1/me` 与 `/api/v1/oidc/*`，client secret 测试值 `e2e-client-secret` 只交给它）、`npm run build && next start -p 3100`（web 进程没有任何 OIDC 配置）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
+- `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020，实现 `/api/v1/me` 与 `/api/v1/oidc/{login,session,logout}`：令牌与会话存在它的内存里、空闲/绝对期与续期都在它里面，client secret 测试值 `e2e-client-secret` 只交给它；测试控制端点 `POST /__test/expire-idle` 把所有会话的"上次活动"推到很早以前）、`npm run build && next start -p 3100`（web 进程没有任何 OIDC 配置）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
 - 假 IdP 用 jose 生成 RS256 密钥，行为：
   - discovery、jwks；
   - authorize：无 IdP 会话 cookie 时返回**登录表单**（固定测试账号 `alice` / `alice-pw`，仅测试用；其他账号或错误密码停留在表单并显示"用户名或密码错误"），成功后写 IdP 会话 cookie 并 302 回 `redirect_uri`（带 `code` 与原 `state`）；已有 IdP 会话则自动放行（模拟 SSO）；
@@ -88,7 +87,7 @@ docker run --rm -p 3000:3000 --env-file <含下列变量的本地文件> platfor
   - **测试控制端点（POST）**：`/__test/reset`（清空会话与不可用开关）、`/__test/end-sessions`（结束所有 IdP 会话，模拟 Keycloak 管理端结束会话）、`/__test/unavailable?on=1|0`（token/refresh 端点断开连接，模拟 IdP 不可达）。
   - 固定用户 Alice Admin。假 service 用假 IdP 的 JWKS 校验 Bearer（签名、`iss`、`azp`），`GET /api/v1/me` 返回固定用户。
 - 这两个脚本**只用于测试**，不得在生产路径引用。后续 T032/T049/T058 可复用；需要"再次登录必须输入凭据"或"Keycloak 端结束会话"的场景时，在假 IdP 上扩展（例如增加登录表单与会话开关）。
-- 用例：`e2e/login.spec.ts`（错误凭据、登录、刷新/新标签页免登录）、`e2e/logout.spec.ts`（退出落在 `/login`、后退与直接访问被拦、再次登录需凭据）、`e2e/expiry.spec.ts`（IdP 端结束会话、IdP 不可达时 503 与恢复）、`e2e/layout.spec.ts`（1280/1440/1920 三种宽度，无横向滚动）、`e2e/a11y.spec.ts`（axe 无 serious/critical、键盘流程）。公共步骤见 `e2e/support/helpers.ts`。
+- 用例：`e2e/login.spec.ts`（错误凭据、登录、刷新/新标签页免登录）、`e2e/logout.spec.ts`（退出落在 `/login`、后退与直接访问被拦、再次登录需凭据）、`e2e/expiry.spec.ts`（空闲期已过、IdP 端结束会话、IdP 不可达时 503 与恢复）、`e2e/layout.spec.ts`（1280/1440/1920 三种宽度，无横向滚动）、`e2e/a11y.spec.ts`（axe 无 serious/critical、键盘流程）。公共步骤见 `e2e/support/helpers.ts`。
 
 ## 后期窄屏适配指南
 

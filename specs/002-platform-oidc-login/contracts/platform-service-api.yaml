@@ -3,27 +3,33 @@ info:
   title: Platform Service API
   version: 0.1.0
   description: |
-    platform-service（业务服务 / OAuth 2.0 资源服务器）对 platform-web 暴露的接口。
-    仅内网可达；不被浏览器直接调用；无 cookie、无会话、无 CSRF。
-    每个业务接口都要求 `Authorization: Bearer <access token>`，且令牌必须满足：
-    签名有效（来自 issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/s2u2m`、未过期、`azp` = `s2u2m-platform`。
+    platform-service 对 platform-web 暴露的接口：OIDC 机密客户端 + 令牌会话 + 业务接口。
+    仅内网可达；不被浏览器直接调用；无 cookie、无 CSRF。
+    登录成功后，令牌只保存在 service 的会话中，web 只拿到不透明的会话 id；
+    业务接口与 `/api/v1/oidc/logout` 用 `Authorization: Session <会话 id>` 鉴权。
+    service 取用访问令牌前会校验：签名有效（来自 issuer 的 JWKS）、`iss` = `https://oidc.s2u2m.com/realms/s2u2m`、未过期、`azp` = `s2u2m-platform`。
 servers:
   - url: http://platform-service:8080
 security:
-  - bearerAuth: []
+  - sessionAuth: []
 paths:
   /api/v1/me:
     get:
-      summary: 由令牌得到当前用户
+      summary: 由会话得到当前用户
       operationId: getMe
       responses:
         "200":
-          description: 令牌合法
+          description: 会话有效
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401":
-          description: "缺少令牌，或令牌无效（过期、错误签发者、错误 azp、签名错误）；带 `WWW-Authenticate: Bearer`"
+          description: "缺少会话 id、会话不存在/已过期（空闲或绝对时长）、或续期被 Keycloak 拒绝（会话已销毁）；带 `WWW-Authenticate: Session`"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502":
+          description: 访问令牌续期时 Keycloak 暂不可达；会话保留，调用方不应让用户退出
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -54,10 +60,10 @@ paths:
                   attempt: { type: string, description: 加密、带有效期的不透明凭据，由 web 放入 cookie }
         "400": { description: 回跳地址不在白名单, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-  /api/v1/oidc/token:
+  /api/v1/oidc/session:
     post:
-      summary: 用授权码换令牌（2026-12-01 新增）
-      operationId: exchangeOidcCode
+      summary: 用授权码建立会话（取代原 /token；令牌只留在 service，2026-12-01 第二次变更）
+      operationId: createOidcSession
       security: []
       requestBody:
         required: true
@@ -72,39 +78,16 @@ paths:
                 state: { type: string }
       responses:
         "200":
-          description: 成功
+          description: 成功；每次登录都生成新的会话 id
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenSet" }
-        "400": { description: attempt 被篡改/过期，或 state 不符, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+              schema: { $ref: "#/components/schemas/SessionCreated" }
+        "400": { description: attempt 被篡改/过期，state 不符，授权码被拒，或 id_token 校验失败, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-  /api/v1/oidc/refresh:
+  /api/v1/oidc/logout:
     post:
-      summary: 续期令牌（2026-12-01 新增）
-      operationId: refreshOidcTokens
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [refreshToken]
-              properties:
-                refreshToken: { type: string }
-      responses:
-        "200":
-          description: 成功
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TokenSet" }
-        "401": { description: refresh token 被拒（会话应作废）, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-  /api/v1/oidc/logout-url:
-    post:
-      summary: 生成 IdP end_session 地址（2026-12-01 新增）
-      operationId: buildOidcLogoutUrl
-      security: []
+      summary: 销毁会话并返回 IdP end_session 地址（取代原 /logout-url）
+      operationId: logoutOidcSession
       requestBody:
         required: true
         content:
@@ -114,10 +97,9 @@ paths:
               required: [postLogoutRedirectUri]
               properties:
                 postLogoutRedirectUri: { type: string, format: uri, description: 必须命中 service 的 post-logout 白名单 }
-                idToken: { type: string }
       responses:
         "200":
-          description: 成功
+          description: 会话已销毁（会话不存在时同样返回 200，不泄露会话是否存在）
           content:
             application/json:
               schema:
@@ -126,7 +108,7 @@ paths:
                 properties:
                   url: { type: string, format: uri }
         "400": { description: 回跳地址不在白名单, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
-        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "401": { description: 缺少会话 id, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   /actuator/health:
     get:
       summary: 探活（只含状态，不需要令牌）
@@ -141,7 +123,11 @@ paths:
                 properties: { status: { type: string, enum: [UP] } }
 components:
   securitySchemes:
-    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    sessionAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "`Authorization: Session <会话 id>`；会话 id 是 ≥256 位随机的不透明字符串，是 bearer 凭据，只能在内网传输"
   schemas:
     Me:
       type: object
@@ -152,15 +138,12 @@ components:
         displayName: { type: string, minLength: 1 }
         email: { type: [string, "null"] }
         initial: { type: string, minLength: 1, maxLength: 4 }
-    TokenSet:
+    SessionCreated:
       type: object
-      required: [accessToken, expiresIn]
+      required: [sessionId, sub]
       properties:
-        sub: { type: string, description: "/token 必有（取自已校验的 id_token）；/refresh 可省略" }
-        accessToken: { type: string }
-        refreshToken: { type: string }
-        idToken: { type: string }
-        expiresIn: { type: integer }
+        sessionId: { type: string, description: 不透明会话 id，web 放入 HttpOnly cookie；不含令牌 }
+        sub: { type: string, description: 取自已校验的 id_token，仅供审计日志 }
     Problem:
       type: object
       description: RFC 9457；不含令牌与内部细节

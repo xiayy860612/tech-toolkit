@@ -149,8 +149,10 @@
 - **FR-019**：platform-web 与 platform-service MUST 作为两个独立子项目放在仓库根目录的 `platform/` 下，各自有独立的说明文档（`AGENTS.md`）、测试与质量门禁。
 - **FR-020**：Keycloak 的地址、realm、客户端标识、回跳地址等部署相关信息 MUST 通过配置提供，不写死在代码中；任何密钥 MUST NOT 提交到仓库。
 - **FR-022**（2026-12-01 变更）：OIDC 客户端密钥（client secret）、client-id、issuer 与允许的回跳地址 MUST 只在 platform-service 配置（环境变量）；platform-web MUST NOT 持有或读取任何 OIDC 密钥或 issuer 配置，也 MUST NOT 把它们打入浏览器包。
-- **FR-023**（2026-12-01 变更）：platform-web MUST 从 platform-service 获取登录地址（授权 URL）；授权码换令牌、令牌续期 MUST 由 platform-service 执行，platform-web 只保存其返回的令牌于服务端会话。
+- **FR-023**（2026-12-01 变更）：platform-web MUST 从 platform-service 获取登录地址（授权 URL）；授权码换令牌、令牌续期 MUST 由 platform-service 执行。
 - **FR-024**（2026-12-01 变更）：登录请求（state、nonce、PKCE）MUST 由 platform-service 生成，并以加密、带有效期、防篡改的不透明凭据（attempt）交给 platform-web 经 cookie 透传；platform-service 保持无状态、无数据库。回跳地址 MUST 命中 platform-service 的白名单，否则拒绝。
+- **FR-025**（2026-12-01 第二次变更）：登录成功后，access、refresh、id 令牌 MUST 只保存在 platform-service 的会话中，MUST NOT 返回给 platform-web 或浏览器；platform-service 只返回一个不透明、不可猜测（≥256 位随机）的会话 id，platform-web 把它放入 `HttpOnly` 会话 cookie。每次登录 MUST 生成新的会话 id（防会话固定）。
+- **FR-026**（2026-12-01 第二次变更）：会话生命周期（空闲 30 分钟、绝对 8 小时、令牌续期、Keycloak 端会话结束后的发现、退出销毁）MUST 由 platform-service 执行；platform-web 不再保存令牌、也不再执行续期。会话暂存于 platform-service 进程内存（单实例假设，经 `SessionStore` 窄接口封装，便于以后换 Redis/DB）；重启后需重新登录。
 - **FR-021**：系统 MUST 记录登录成功、登录失败、退出、登录过期这几类事件，供运维排查；日志 MUST NOT 包含密码、令牌原文或其他敏感信息。
 
 ### Key Entities *(include if feature involves data)*

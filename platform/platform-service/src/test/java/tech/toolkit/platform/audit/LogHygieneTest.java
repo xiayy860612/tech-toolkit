@@ -24,7 +24,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tech.toolkit.platform.session.SessionStore;
 import tech.toolkit.platform.support.TestJwtConfig;
+import tech.toolkit.platform.support.TestSessions;
 import tech.toolkit.platform.support.TestTokens;
 
 /**
@@ -47,6 +49,7 @@ class LogHygieneTest {
   private static final String USERNAME = "hygiene-probe-user";
 
   @Autowired MockMvc mvc;
+  @Autowired SessionStore store;
 
   private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
   private Logger root;
@@ -119,9 +122,14 @@ class LogHygieneTest {
 
     List<String> tokens = List.of(valid, expired, badIssuer, badAzp, badSignature, malformed);
 
+    List<String> sessionIds = new ArrayList<>();
     for (String token : tokens) {
-      call("Bearer " + token);
+      String id = TestSessions.withAccessToken(store, token);
+      sessionIds.add(id);
+      call("Session " + id);
     }
+    call("Session unknown-session-id");
+    call("Bearer " + valid); // wrong scheme
     call(null);
 
     String logs = allCapturedText();
@@ -135,6 +143,11 @@ class LogHygieneTest {
     }
     assertThat(logs).doesNotContain("eyJ");
     assertThat(logs).doesNotContain(EMAIL).doesNotContain(NAME).doesNotContain(USERNAME);
-    assertThat(logs).doesNotContain("Bearer ");
+    assertThat(logs).doesNotContain("Bearer ").doesNotContain("Session ");
+    for (String id : sessionIds) {
+      assertThat(logs).doesNotContain(id);
+    }
+    assertThat(logs).doesNotContain("rt-secret").doesNotContain("idt-secret");
+    assertThat(logs).doesNotContain("unknown-session-id");
   }
 }

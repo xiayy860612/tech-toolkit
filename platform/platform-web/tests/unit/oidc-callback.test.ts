@@ -5,11 +5,10 @@ import { GET as login } from "@/app/auth/login/route";
 import { GET as callback } from "@/app/auth/callback/route";
 import { LOGIN_ATTEMPT_COOKIE } from "@/lib/oidc/login-attempt";
 import { SESSION_COOKIE, sessionCookieOptions } from "@/lib/session/cookie";
-import { getSessionStore } from "@/lib/session/store";
 import { loadConfig } from "@/lib/config";
-import { createOidcStub } from "../support/msw/service";
+import { createServiceStub } from "../support/msw/service";
 
-const kc = createOidcStub();
+const kc = createServiceStub();
 const server = setupServer();
 let auditSpy: jest.SpyInstance;
 
@@ -19,7 +18,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   kc.mode = "ok";
-  kc.tokenRequests = [];
+  kc.sessionRequests = [];
+  kc.sessions.clear();
   auditSpy = jest.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -65,19 +65,15 @@ describe("GET /auth/callback 成功", () => {
     expect(sid.httpOnly).toBe(true);
     expect(sid.sameSite).toBe("lax");
     expect(sid.secure).toBeFalsy();
-    expect(Buffer.from(sid.value, "base64url").length).toBeGreaterThanOrEqual(16);
-
-    const session = (await getSessionStore().get(sid.value))!;
-    expect(session.sub).toBe("user-1");
-    expect(session.accessToken).toMatch(/^at-/);
-    expect(session.refreshToken).toMatch(/^rt-/);
-    expect(session.idToken).toBeTruthy();
+    // cookie 值就是 service 返回的不透明会话 id；该会话确实存在于 service 里
+    expect(kc.sessions.get(sid.value)).toBe("user-1");
 
     const cleared = res.cookies.get(LOGIN_ATTEMPT_COOKIE)!;
     expect(cleared.value).toBe("");
     expect(cleared.maxAge).toBe(0);
-    // 令牌不出现在响应头里
-    expect(JSON.stringify([...res.headers])).not.toContain(session.accessToken);
+    // web 不保存、也不会收到任何令牌
+    const out = JSON.stringify([...res.headers]);
+    expect(out).not.toMatch(/at-|rt-|idt-/);
   });
 
   it("缺省 returnTo 为 /", async () => {
@@ -86,32 +82,26 @@ describe("GET /auth/callback 成功", () => {
     expect(res.headers.get("location")).toBe("http://localhost:3000/");
   });
 
-  it("旧会话 cookie 作废，新 id 不同于旧 id（防会话固定）", async () => {
-    const old = await getSessionStore().create({
-      sub: "u0",
-      createdAt: new Date().toISOString(),
-      lastAccessedAt: new Date().toISOString(),
-      accessToken: "x",
-      accessTokenExpiresAt: new Date().toISOString(),
-    });
-    const s = await start();
-    const res = await back(
-      { code: s.code, state: s.state },
-      { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie, [SESSION_COOKIE]: old.id },
+  it("每次登录都得到新的会话 id（防会话固定）", async () => {
+    const one = await start();
+    const r1 = await back({ code: one.code, state: one.state }, { [LOGIN_ATTEMPT_COOKIE]: one.attemptCookie });
+    const two = await start();
+    const r2 = await back(
+      { code: two.code, state: two.state },
+      { [LOGIN_ATTEMPT_COOKIE]: two.attemptCookie, [SESSION_COOKIE]: r1.cookies.get(SESSION_COOKIE)!.value },
     );
-    expect(res.cookies.get(SESSION_COOKIE)!.value).not.toBe(old.id);
-    expect(await getSessionStore().get(old.id)).toBeNull();
+    expect(r2.cookies.get(SESSION_COOKIE)!.value).not.toBe(r1.cookies.get(SESSION_COOKIE)!.value);
   });
 
-  it("交给 service 换令牌的请求只含 attempt、code、state，并记录 login_success（不含令牌）", async () => {
+  it("交给 service 建立会话的请求只含 attempt、code、state，并记录 login_success（不含令牌）", async () => {
     const s = await start();
     await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie });
-    expect(Object.keys(kc.tokenRequests[0]).sort()).toEqual(["attempt", "code", "state"]);
-    expect(kc.tokenRequests[0]).toMatchObject({ code: s.code, state: s.state });
+    expect(Object.keys(kc.sessionRequests[0]).sort()).toEqual(["attempt", "code", "state"]);
+    expect(kc.sessionRequests[0]).toMatchObject({ code: s.code, state: s.state });
     const line = auditSpy.mock.calls.map((c) => c[0] as string).find((l) => l.includes("login_success"))!;
     const rec = JSON.parse(line);
     expect(rec).toMatchObject({ event: "login_success", sub: "user-1" });
-    expect(line).not.toContain("at-");
+    expect(line).not.toMatch(/at-|rt-|idt-/);
     expect(line).not.toContain(s.code);
     expect(line).not.toContain(s.state);
   });

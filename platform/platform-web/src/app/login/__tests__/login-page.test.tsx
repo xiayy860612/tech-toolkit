@@ -2,9 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { cookies } from "next/headers";
 import LoginPage from "../page";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
-import { getSessionStore } from "@/lib/session/store";
+import { resolveSession } from "@/lib/session/resolve";
 
 jest.mock("next/headers", () => ({ cookies: jest.fn() }));
+jest.mock("@/lib/session/resolve", () => ({ resolveSession: jest.fn() }));
 jest.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`NEXT_REDIRECT ${url}`);
@@ -14,7 +15,10 @@ jest.mock("next/navigation", () => ({
 const setSid = (sid?: string) =>
   (cookies as jest.Mock).mockResolvedValue({ get: (n: string) => (n === SESSION_COOKIE && sid ? { value: sid } : undefined) });
 
-beforeEach(() => setSid());
+beforeEach(() => {
+  setSid();
+  (resolveSession as jest.Mock).mockReset().mockResolvedValue({ status: "none" });
+});
 
 type Params = { error?: string; returnTo?: string };
 const renderPage = async (params: Params = {}) => render(await LoginPage({ searchParams: Promise.resolve(params) }));
@@ -60,19 +64,21 @@ describe("专门登录页", () => {
   });
 
   it("已登录访问 /login 服务端重定向到 returnTo（缺省 /）", async () => {
-    const s = await getSessionStore().create({
-      sub: "u", createdAt: new Date().toISOString(), lastAccessedAt: new Date().toISOString(),
-      accessToken: "a", accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
-    setSid(s.id);
+    setSid("sid-live");
+    (resolveSession as jest.Mock).mockResolvedValue({ status: "ok", me: { sub: "u" } });
     await expect(LoginPage({ searchParams: Promise.resolve({ returnTo: "/users" }) })).rejects.toThrow("NEXT_REDIRECT /users");
     await expect(LoginPage({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT /");
     await expect(LoginPage({ searchParams: Promise.resolve({ returnTo: "//evil" }) })).rejects.toThrow("NEXT_REDIRECT /");
+    expect(resolveSession).toHaveBeenCalledWith("sid-live", expect.anything());
   });
 
-  it("会话 cookie 无效（已销毁）时仍显示登录页", async () => {
-    setSid("forged");
-    await renderPage();
-    expect(screen.getByRole("heading", { name: "登录管理后台" })).toBeInTheDocument();
-  });
+  it.each([{ status: "expired" }, { status: "none" }, { status: "unavailable" }])(
+    "会话无效或 service 不可用（%j）时仍显示登录页",
+    async (r) => {
+      setSid("forged");
+      (resolveSession as jest.Mock).mockResolvedValue(r);
+      await renderPage();
+      expect(screen.getByRole("heading", { name: "登录管理后台" })).toBeInTheDocument();
+    },
+  );
 });

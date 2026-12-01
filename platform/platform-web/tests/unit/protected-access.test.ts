@@ -6,7 +6,8 @@ import ShellLayout from "@/app/(shell)/layout";
 import { middleware } from "@/middleware";
 import { requireSession } from "@/lib/session/current";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
-import { getSessionStore } from "@/lib/session/store";
+import { setupServer } from "msw/node";
+import { createServiceStub } from "../support/msw/service";
 
 jest.mock("next/headers", () => ({ cookies: jest.fn(), headers: jest.fn() }));
 jest.mock("next/navigation", () => ({
@@ -18,19 +19,30 @@ jest.mock("next/navigation", () => ({
   },
 }));
 
+const svc = createServiceStub();
+const server = setupServer();
+beforeAll(() => {
+  server.use(...(svc.handlers as never[]));
+  server.listen({ onUnhandledRequest: "error" });
+});
+beforeEach(() => {
+  svc.meMode = "ok";
+  svc.sessions.clear();
+  svc.meRequests.length = 0;
+  jest.spyOn(console, "info").mockImplementation(() => {});
+});
+afterEach(() => jest.restoreAllMocks());
+afterAll(() => server.close());
+
 function mockRequestContext(opts: { sid?: string; pathname?: string }) {
   (cookies as jest.Mock).mockResolvedValue({ get: (n: string) => (n === SESSION_COOKIE && opts.sid ? { value: opts.sid } : undefined) });
   (headers as jest.Mock).mockResolvedValue(new Headers(opts.pathname ? { "x-pathname": opts.pathname } : {}));
 }
 
-const newSession = () =>
-  getSessionStore().create({
-    sub: "u1",
-    createdAt: new Date().toISOString(),
-    lastAccessedAt: new Date().toISOString(),
-    accessToken: "at",
-    accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-  });
+const newSession = () => {
+  svc.sessions.set("sid-live", "u1");
+  return { id: "sid-live" };
+};
 
 describe("受保护页面守卫", () => {
   it("无会话 cookie → 302 /login?returnTo=<原路径>", async () => {
@@ -55,21 +67,36 @@ describe("受保护页面守卫", () => {
     await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2F");
   });
 
-  it("会话 id 未知（已销毁/伪造）→ 同样重定向", async () => {
+  it("会话 id 未知或已过期（service 回 401）→ 重定向，并记 session_expired", async () => {
     mockRequestContext({ sid: "forged", pathname: "/" });
     await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login");
+    const events = (console.info as jest.Mock).mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(events).toContainEqual(expect.objectContaining({ event: "session_expired", reason: "service_rejected" }));
   });
 
-  it("有效会话 → 返回会话", async () => {
-    const s = await newSession();
+  it("无 cookie 时不调用 service", async () => {
+    mockRequestContext({ pathname: "/" });
+    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT");
+    expect(svc.meRequests).toEqual([]);
+  });
+
+  it("有效会话 → 返回当前用户", async () => {
+    const s = newSession();
     mockRequestContext({ sid: s.id, pathname: "/" });
-    await expect(requireSession()).resolves.toMatchObject({ id: s.id });
+    await expect(requireSession()).resolves.toMatchObject({ status: "ok", me: { sub: "u1" } });
+  });
+
+  it("service 暂时不可用 → 不踢人，放行页面（用户信息由客户端稍后重试）", async () => {
+    const s = newSession();
+    svc.meMode = "down";
+    mockRequestContext({ sid: s.id, pathname: "/" });
+    await expect(requireSession()).resolves.toMatchObject({ status: "unavailable" });
   });
 
   it("(shell) layout 未登录时重定向，已登录时渲染子节点", async () => {
     mockRequestContext({ pathname: "/audit" });
     await expect(ShellLayout({ children: "x" })).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Faudit");
-    const s = await newSession();
+    const s = newSession();
     mockRequestContext({ sid: s.id, pathname: "/" });
     expect(await ShellLayout({ children: "x" })).toBeTruthy();
   });
@@ -88,11 +115,19 @@ describe("middleware", () => {
 });
 
 describe("GET /api/me 未登录", () => {
-  it.each([undefined, "forged"])("sid=%s → 401 problem+json unauthenticated", async (sid) => {
-    const req = new NextRequest("http://localhost:3000/api/me", { headers: sid ? { cookie: `${SESSION_COOKIE}=${sid}` } : {} });
-    const res = await apiMe(req);
+  const get = (sid?: string) =>
+    apiMe(new NextRequest("http://localhost:3000/api/me", { headers: sid ? { cookie: `${SESSION_COOKIE}=${sid}` } : {} }));
+
+  it("无 cookie → 401 problem+json unauthenticated", async () => {
+    const res = await get();
     expect(res.status).toBe(401);
     expect(res.headers.get("content-type")).toContain("application/problem+json");
     expect(await res.json()).toMatchObject({ status: 401, code: "unauthenticated" });
+  });
+
+  it("伪造/已销毁的会话 id → 401 session_expired（由 service 判定）", async () => {
+    const res = await get("forged");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ status: 401, code: "session_expired" });
   });
 });

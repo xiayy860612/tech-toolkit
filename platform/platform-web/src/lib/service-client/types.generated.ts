@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 由令牌得到当前用户 */
+        /** 由会话得到当前用户 */
         get: operations["getMe"];
         put?: never;
         post?: never;
@@ -38,7 +38,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/oidc/token": {
+    "/api/v1/oidc/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -47,15 +47,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 用授权码换令牌（2026-12-01 新增） */
-        post: operations["exchangeOidcCode"];
+        /** 用授权码建立会话（取代原 /token；令牌只留在 service，2026-12-01 第二次变更） */
+        post: operations["createOidcSession"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/oidc/refresh": {
+    "/api/v1/oidc/logout": {
         parameters: {
             query?: never;
             header?: never;
@@ -64,25 +64,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 续期令牌（2026-12-01 新增） */
-        post: operations["refreshOidcTokens"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/oidc/logout-url": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 生成 IdP end_session 地址（2026-12-01 新增） */
-        post: operations["buildOidcLogoutUrl"];
+        /** 销毁会话并返回 IdP end_session 地址（取代原 /logout-url） */
+        post: operations["logoutOidcSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -139,13 +122,11 @@ export interface components {
             email?: string | null;
             initial: string;
         };
-        TokenSet: {
-            /** @description /token 必有（取自已校验的 id_token）；/refresh 可省略 */
-            sub?: string;
-            accessToken: string;
-            refreshToken?: string;
-            idToken?: string;
-            expiresIn: number;
+        SessionCreated: {
+            /** @description 不透明会话 id，web 放入 HttpOnly cookie；不含令牌 */
+            sessionId: string;
+            /** @description 取自已校验的 id_token，仅供审计日志 */
+            sub: string;
         };
         /** @description RFC 9457；不含令牌与内部细节 */
         Problem: {
@@ -171,7 +152,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 令牌合法 */
+            /** @description 会话有效 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -180,8 +161,17 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description 缺少令牌，或令牌无效（过期、错误签发者、错误 azp、签名错误）；带 `WWW-Authenticate: Bearer` */
+            /** @description 缺少会话 id、会话不存在/已过期（空闲或绝对时长）、或续期被 Keycloak 拒绝（会话已销毁）；带 `WWW-Authenticate: Session` */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description 访问令牌续期时 Keycloak 暂不可达；会话保留，调用方不应让用户退出 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -244,7 +234,7 @@ export interface operations {
             };
         };
     };
-    exchangeOidcCode: {
+    createOidcSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -261,16 +251,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 成功 */
+            /** @description 成功；每次登录都生成新的会话 id */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenSet"];
+                    "application/json": components["schemas"]["SessionCreated"];
                 };
             };
-            /** @description attempt 被篡改/过期，或 state 不符 */
+            /** @description attempt 被篡改/过期，state 不符，授权码被拒，或 id_token 校验失败 */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -290,51 +280,7 @@ export interface operations {
             };
         };
     };
-    refreshOidcTokens: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    refreshToken: string;
-                };
-            };
-        };
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TokenSet"];
-                };
-            };
-            /** @description refresh token 被拒（会话应作废） */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description 身份服务不可用 */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    buildOidcLogoutUrl: {
+    logoutOidcSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -349,12 +295,11 @@ export interface operations {
                      * @description 必须命中 service 的 post-logout 白名单
                      */
                     postLogoutRedirectUri: string;
-                    idToken?: string;
                 };
             };
         };
         responses: {
-            /** @description 成功 */
+            /** @description 会话已销毁（会话不存在时同样返回 200，不泄露会话是否存在） */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -375,8 +320,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description 身份服务不可用 */
-            502: {
+            /** @description 缺少会话 id */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,13 +1,9 @@
 package tech.toolkit.platform.config;
 
-import jakarta.servlet.http.HttpServletResponse;
-import java.nio.charset.StandardCharsets;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.security.config.Customizer;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -15,21 +11,29 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import tech.toolkit.platform.audit.TokenRejectedListener;
+import tech.toolkit.platform.audit.TokenRejectionReason;
+import tech.toolkit.platform.session.Problems;
+import tech.toolkit.platform.session.SessionAuthenticationFilter;
+import tech.toolkit.platform.session.SessionService;
 
 /**
- * Stateless resource server: only {@code Authorization: Bearer} Keycloak JWTs are accepted. There
- * is no login page, session, cookie or CSRF token, so CSRF protection is disabled on purpose.
+ * Session-authenticated API: callers send {@code Authorization: Session <id>} (see {@link
+ * SessionAuthenticationFilter}). There is no login page, cookie or CSRF token (browsers never call
+ * this service), so CSRF protection is disabled on purpose.
  */
 @Configuration
 @EnableConfigurationProperties(PlatformProperties.class)
 public class SecurityConfig {
 
-  private static final String PROBLEM_BODY =
-      "{\"type\":\"about:blank\",\"title\":\"Unauthorized\",\"status\":401}";
-
   @Bean
-  SecurityFilterChain securityFilterChain(HttpSecurity http, AuthenticationEntryPoint entryPoint)
+  SecurityFilterChain securityFilterChain(
+      HttpSecurity http,
+      AuthenticationEntryPoint entryPoint,
+      SessionService sessions,
+      JwtDecoder jwtDecoder,
+      TokenRejectedListener listener)
       throws Exception {
     http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .csrf(AbstractHttpConfigurer::disable)
@@ -43,8 +47,9 @@ public class SecurityConfig {
                     .permitAll()
                     .anyRequest()
                     .authenticated())
-        .oauth2ResourceServer(
-            oauth -> oauth.jwt(Customizer.withDefaults()).authenticationEntryPoint(entryPoint))
+        .addFilterBefore(
+            new SessionAuthenticationFilter(sessions, jwtDecoder, listener),
+            AuthorizationFilter.class)
         .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint));
     return http.build();
   }
@@ -63,16 +68,14 @@ public class SecurityConfig {
         });
   }
 
-  /** 401 as RFC 9457 problem+json with {@code WWW-Authenticate: Bearer}; no token, no internals. */
+  /**
+   * 401 as RFC 9457 problem+json with {@code WWW-Authenticate: Session}; no token, no internals.
+   */
   @Bean
   AuthenticationEntryPoint problemEntryPoint(TokenRejectedListener listener) {
     return (request, response, exception) -> {
-      listener.onRejected(exception);
-      response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-      response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-      response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-      response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-      response.getWriter().write(PROBLEM_BODY);
+      listener.onRejected(TokenRejectionReason.MISSING);
+      Problems.write(response, HttpStatus.UNAUTHORIZED);
     };
   }
 }

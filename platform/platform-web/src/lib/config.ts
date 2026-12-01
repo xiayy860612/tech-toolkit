@@ -1,44 +1,17 @@
 import "server-only";
 import { z } from "zod";
 
-const UNITS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-
-/** 解析 `30m` / `8h` 形式的时长（毫秒）；非法或非正数返回 null */
-export function parseDuration(value: string): number | null {
-  const m = /^(\d+)([smhd])$/.exec(value.trim());
-  if (!m) return null;
-  const ms = Number(m[1]) * UNITS[m[2]];
-  return ms > 0 ? ms : null;
-}
-
-const duration = (fallback: string) =>
-  z
-    .string()
-    .default(fallback)
-    .transform((v, ctx) => {
-      const ms = parseDuration(v);
-      if (ms === null) {
-        ctx.addIssue({ code: "custom", message: `非法时长 "${v}"，应形如 30m、8h` });
-        return z.NEVER;
-      }
-      return ms;
-    });
-
 const url = z.url().transform((v) => v.replace(/\/+$/, ""));
 
-/** web 不持有任何 OIDC 配置（issuer、client-id、secret 都只在 platform-service，FR-022） */
+/** web 不持有任何 OIDC 配置（FR-022），也不管理会话时长（空闲/绝对期由 platform-service 执行，FR-026） */
 const schema = z.object({
   PLATFORM_BASE_URL: url.default("http://localhost:3000"),
   PLATFORM_SERVICE_URL: url.default("http://localhost:8080"),
-  PLATFORM_SESSION_IDLE: duration("30m"),
-  PLATFORM_SESSION_ABSOLUTE: duration("8h"),
 });
 
 export interface PlatformConfig {
   baseUrl: string;
   serviceUrl: string;
-  sessionIdleMs: number;
-  sessionAbsoluteMs: number;
   /** BASE_URL 为 https 时，cookie 带 Secure */
   cookieSecure: boolean;
 }
@@ -53,8 +26,6 @@ export function loadConfig(env: Record<string, string | undefined>): PlatformCon
   return {
     baseUrl: e.PLATFORM_BASE_URL,
     serviceUrl: e.PLATFORM_SERVICE_URL,
-    sessionIdleMs: e.PLATFORM_SESSION_IDLE,
-    sessionAbsoluteMs: e.PLATFORM_SESSION_ABSOLUTE,
     cookieSecure: e.PLATFORM_BASE_URL.startsWith("https://"),
   };
 }
