@@ -2,30 +2,31 @@ import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { logAudit, requestIdOf } from "@/lib/audit";
 import { getConfig } from "@/lib/config";
-import { buildLogoutUrl } from "@/lib/oidc/logout";
+import { endSession } from "@/lib/oidc/logout";
 import { problem } from "@/lib/problem";
 import { isSameOrigin } from "@/lib/security/same-origin";
 import { SESSION_COOKIE, sessionCookieOptions } from "@/lib/session/cookie";
-import { getSessionById } from "@/lib/session/current";
-import { getSessionStore } from "@/lib/session/store";
 
-/** 退出：同源 + 自定义头校验；结束 Platform 会话，返回 Keycloak 退出地址（未登录幂等返回 /login） */
+/**
+ * 退出：同源 + 自定义头校验；让 service 销毁会话并返回 Keycloak 退出地址（未登录幂等返回 /login）。
+ * service 不可用时仍清除浏览器 cookie 并回 /login（会话留在 service 里直到其空闲/绝对期结束）。
+ */
 export async function POST(request: NextRequest) {
   const config = getConfig();
   if (!isSameOrigin(request, config.baseUrl) || request.headers.get("x-requested-with") !== "platform-web") {
     return problem(403, "csrf_failed");
   }
 
-  const session = await getSessionById(request.cookies.get(SESSION_COOKIE)?.value);
+  const sid = request.cookies.get(SESSION_COOKIE)?.value;
   let redirectUrl = "/login";
-  if (session) {
+  if (sid) {
+    const requestId = requestIdOf(request);
     try {
-      redirectUrl = await buildLogoutUrl(session.idToken); // 先构造，失败则保留会话
+      redirectUrl = await endSession(sid);
+      logAudit({ event: "logout", requestId });
     } catch {
-      return problem(503, "service_unavailable");
+      logAudit({ event: "logout", reason: "service_unavailable", requestId });
     }
-    await getSessionStore().destroy(session.id);
-    logAudit({ event: "logout", sub: session.sub, requestId: requestIdOf(request) });
   }
 
   const res = NextResponse.json({ redirectUrl }, { headers: { "cache-control": "no-store" } });

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { getConfig, loadConfig, parseDuration } from "@/lib/config";
+import { getConfig, loadConfig } from "@/lib/config";
 
 const base = {};
 
@@ -13,12 +13,17 @@ describe("loadConfig", () => {
     expect(JSON.stringify(c)).not.toContain("s3cret");
   });
 
-  it("使用默认值并解析 30m / 8h", () => {
+  it("使用默认值", () => {
     const c = loadConfig(base);
-    expect(c.sessionIdleMs).toBe(30 * 60_000);
-    expect(c.sessionAbsoluteMs).toBe(8 * 3_600_000);
     expect(c.baseUrl).toBe("http://localhost:3000");
+    expect(c.serviceUrl).toBe("http://localhost:8080");
     expect(c.cookieSecure).toBe(false);
+  });
+
+  it("会话时长由 platform-service 负责：web 不再读取 PLATFORM_SESSION_*", () => {
+    const c = loadConfig({ PLATFORM_SESSION_IDLE: "45s", PLATFORM_SESSION_ABSOLUTE: "1d" });
+    expect(c).not.toHaveProperty("sessionIdleMs");
+    expect(c).not.toHaveProperty("sessionAbsoluteMs");
   });
 
   it("https 的 BASE_URL 打开 cookieSecure，并去掉尾部斜杠", () => {
@@ -28,27 +33,8 @@ describe("loadConfig", () => {
     expect(c.serviceUrl).toBe("http://svc:8080");
   });
 
-  it("接受自定义时长", () => {
-    const c = loadConfig({ ...base, PLATFORM_SESSION_IDLE: "45s", PLATFORM_SESSION_ABSOLUTE: "1d" });
-    expect(c.sessionIdleMs).toBe(45_000);
-    expect(c.sessionAbsoluteMs).toBe(86_400_000);
-  });
-
-  it.each(["abc", "10", "-5m", "0m", "5x"])("拒绝非法时长 %s", (v) => {
-    expect(() => loadConfig({ ...base, PLATFORM_SESSION_IDLE: v })).toThrow();
-  });
-
   it("拒绝非法 URL", () => {
     expect(() => loadConfig({ ...base, PLATFORM_SERVICE_URL: "not a url" })).toThrow();
-  });
-});
-
-describe("parseDuration", () => {
-  it("解析 s/m/h/d", () => {
-    expect(parseDuration("2h")).toBe(7_200_000);
-  });
-  it("非法返回 null", () => {
-    expect(parseDuration("x")).toBeNull();
   });
 });
 

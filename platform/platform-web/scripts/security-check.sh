@@ -35,6 +35,11 @@ if grep -rnE 'PLATFORM_OIDC_|openid-client' src package.json >/dev/null 2>&1; th
   err "web 源码或依赖仍引用 PLATFORM_OIDC_* / openid-client（OIDC 配置应只在 platform-service）"
 fi
 
+# 2c) web 不得接触令牌（令牌只在 platform-service 的会话里，FR-025）。
+if grep -rnE 'refreshToken|accessToken|idToken' src --include='*.ts' --include='*.tsx' --exclude='types.generated.ts' >/dev/null 2>&1; then
+  err "web 源码出现 refreshToken/accessToken/idToken（令牌应只留在 platform-service）"
+fi
+
 # 3) 仓库（已跟踪 + 未忽略的新文件）不得含疑似秘密：JWT 形态、client_secret=<8 位以上非占位值>。
 #    .env.local 等被 .gitignore 忽略的文件不在扫描范围内。
 files=$(git ls-files -co --exclude-standard . | grep -v -e '^scripts/security-check.sh$' -e 'package-lock.json$')

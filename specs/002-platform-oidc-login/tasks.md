@@ -260,6 +260,17 @@ S/…/TokenRejectedLoggingTest.java   W/tests/unit/service-client.test.ts
 - [x] T105 [W] E2E：`fake-service.mjs` 实现新端点；`playwright.config.ts`、`scripts/security-check.sh`、`Dockerfile`、`.env.example`、`AGENTS.md` 去除 web 侧 secret
 - [ ] T106 文档归档：`docs/achieve-specs/platform.md`、`docs/system-design/platform.md`、`quickstart.md` 同步；两个子项目门禁（lint/typecheck/test:cov/build/security:check、mvn verify）全绿
 
+## Phase 8：令牌与会话迁入 platform-service（2026-12-01 第二次变更，FR-025/026，R11）
+
+**取代 Phase 7 中 `/token` 返回令牌、`/refresh`、`/logout-url` 与 web 会话的部分。每组先写失败测试，再实现。**
+
+- [x] T110 契约：`platform-service-api.yaml`：`/oidc/token`→`/oidc/session`（返回 `{sessionId, sub}`）；删除 `/oidc/refresh`；`/oidc/logout-url`→`/oidc/logout`（带会话 id，销毁会话并返回 end-session URL）；`/api/v1/me` 与其他业务接口改用 `Authorization: Session <id>`；web 侧 `npm run gen:api`
+- [x] T111 [S] 测试先行：`SessionStore`（内存实现：创建、读取、更新、销毁、空闲/绝对过期）、`SessionService`（自动续期、并发续期去重、续期被拒销毁、IdP 不可达保留）、`/oidc/session`、`/oidc/logout`、`/me` 的会话鉴权（缺失/过期/伪造会话 id→401）
+- [x] T112 [S] 实现：`session/` 包、会话鉴权过滤器（替换资源服务器 Bearer 链）、`PLATFORM_SESSION_IDLE/ABSOLUTE` 配置；移除公开 `/refresh`
+- [x] T113 [W] 测试先行：更新 `oidc-callback`、`logout`、`protected-access`、`session-expiry`、`token-refresh`（删除）、`config` 等；MSW 与 e2e `fake-service` 按新契约
+- [x] T114 [W] 实现：删除 web 内存会话与 `refresh.ts`；会话 cookie 直接存 service 的会话 id；`getMe` 带会话 id；`PLATFORM_SESSION_*` 从 web 配置移除
+- [x] T115 文档归档与门禁：`docs/`、quickstart、两个 `AGENTS.md`；两子项目门禁与真实 Keycloak 手动验证再走一遍（含访问令牌过期后的续期）
+
 ## Implementation Strategy
 
 ### MVP 优先

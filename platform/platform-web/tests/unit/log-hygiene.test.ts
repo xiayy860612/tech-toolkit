@@ -1,5 +1,4 @@
 /** @jest-environment node */
-import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { NextRequest } from "next/server";
 import { GET as login } from "@/app/auth/login/route";
@@ -8,28 +7,21 @@ import { GET as apiMe } from "@/app/api/me/route";
 import { POST as logout } from "@/app/auth/logout/route";
 import { LOGIN_ATTEMPT_COOKIE } from "@/lib/oidc/login-attempt";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
-import { getSessionStore } from "@/lib/session/store";
-import { ME, SERVICE_URL, createOidcStub } from "../support/msw/service";
+import { createServiceStub } from "../support/msw/service";
 
 /** SC-007 / FR-021：完整流程产生的所有日志输出都不含密码、令牌、授权码、state、attempt */
-const kc = createOidcStub();
-let serviceMode: "ok" | "reject" = "ok";
+const kc = createServiceStub();
 const server = setupServer();
 const lines: string[] = [];
 
 beforeAll(() => {
-  server.use(
-    ...(kc.handlers as never[]),
-    http.get(`${SERVICE_URL}/api/v1/me`, () =>
-      serviceMode === "ok" ? HttpResponse.json(ME) : new HttpResponse(null, { status: 401 }),
-    ),
-  );
+  server.use(...(kc.handlers as never[]));
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
   lines.length = 0;
-  serviceMode = "ok";
   kc.mode = "ok";
+  kc.meMode = "ok";
   for (const m of ["log", "info", "warn", "error", "debug"] as const) {
     jest.spyOn(console, m).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" ")));
   }
@@ -52,52 +44,53 @@ async function fullLogin() {
     }),
   );
   const sid = back.cookies.get(SESSION_COOKIE)!.value;
-  const session = (await getSessionStore().get(sid))!;
-  return { sid, state, nonce, code, session };
+  return { sid, state, attemptId: nonce, code, attempt };
 }
 
 const me = (sid: string) =>
   apiMe(new NextRequest("http://localhost:3000/api/me", { headers: { cookie: cookieHeader({ [SESSION_COOKIE]: sid }) } }));
 
 describe("日志卫生", () => {
-  it("登录、/api/me、续期被拒、service 拒绝、退出，输出里没有任何敏感值", async () => {
+  it("登录、/api/me、会话过期、退出、service 故障，输出里没有任何敏感值", async () => {
     const secrets: string[] = [];
+    const remember = (f: { sid: string; state: string; attemptId: string; code: string; attempt: string }) =>
+      secrets.push(f.sid, f.state, f.attemptId, f.code, f.attempt);
 
     // 成功登录 + 取用户
     const a = await fullLogin();
-    secrets.push(a.state, a.nonce, a.code, a.session.accessToken, a.session.refreshToken!, a.session.idToken!);
+    remember(a);
     expect((await me(a.sid)).status).toBe(200);
 
-    // service 拒绝令牌
-    serviceMode = "reject";
+    // service 判会话失效（过期 / 续期被拒 / 被销毁）
     const b = await fullLogin();
-    secrets.push(b.state, b.nonce, b.code, b.session.accessToken, b.session.refreshToken!, b.session.idToken!);
+    remember(b);
+    kc.expire(b.sid);
     expect((await me(b.sid)).status).toBe(401);
-    serviceMode = "ok";
 
-    // 续期被拒：令牌即将过期且 service 返回 401
-    const c = await fullLogin();
-    secrets.push(c.session.accessToken, c.session.refreshToken!, c.session.idToken!);
-    await getSessionStore().update(c.sid, { accessTokenExpiresAt: new Date(Date.now() + 1_000).toISOString() });
-    kc.mode = "rejected";
-    expect((await me(c.sid)).status).toBe(401);
-    kc.mode = "ok";
+    // service 暂时不可用：不踢人
+    kc.meMode = "down";
+    expect((await me(a.sid)).status).toBe(503);
+    kc.meMode = "ok";
 
-    // 退出
-    const d = await fullLogin();
-    secrets.push(d.session.accessToken, d.session.refreshToken!, d.session.idToken!);
-    const out = await logout(
-      new NextRequest("http://localhost:3000/auth/logout", {
-        method: "POST",
-        headers: {
-          origin: "http://localhost:3000",
-          "sec-fetch-site": "same-origin",
-          "x-requested-with": "platform-web",
-          cookie: cookieHeader({ [SESSION_COOKIE]: d.sid }),
-        },
-      }),
-    );
-    expect(out.status).toBe(200);
+    // 退出（成功），再退出（service 故障）
+    for (const mode of ["ok", "down"] as const) {
+      const d = await fullLogin();
+      remember(d);
+      kc.mode = mode;
+      const out = await logout(
+        new NextRequest("http://localhost:3000/auth/logout", {
+          method: "POST",
+          headers: {
+            origin: "http://localhost:3000",
+            "sec-fetch-site": "same-origin",
+            "x-requested-with": "platform-web",
+            cookie: cookieHeader({ [SESSION_COOKIE]: d.sid }),
+          },
+        }),
+      );
+      expect(out.status).toBe(200);
+      kc.mode = "ok";
+    }
 
     // 确实有审计输出（否则断言没有意义）
     const output = lines.join("\n");

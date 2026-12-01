@@ -22,7 +22,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import tech.toolkit.platform.session.SessionStore;
 import tech.toolkit.platform.support.TestJwtConfig;
+import tech.toolkit.platform.support.TestSessions;
 import tech.toolkit.platform.support.TestTokens;
 
 @SpringBootTest
@@ -36,6 +38,7 @@ import tech.toolkit.platform.support.TestTokens;
 class TokenRejectedLoggingTest {
 
   @Autowired MockMvc mvc;
+  @Autowired SessionStore store;
 
   private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
   private Logger root;
@@ -70,9 +73,11 @@ class TokenRejectedLoggingTest {
   }
 
   private void assertLoggedOnlyReason(String token, String reason) throws Exception {
-    mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    String id = TestSessions.withAccessToken(store, token);
+    mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session " + id));
     assertThat(rejectionMessages()).containsExactly("token rejected reason=" + reason);
     assertNoLogContains(token);
+    assertNoLogContains(id);
   }
 
   private void assertNoLogContains(String secret) {
@@ -113,9 +118,16 @@ class TokenRejectedLoggingTest {
   }
 
   @Test
-  void acceptedTokenLogsNothingAboutRejection() throws Exception {
-    mvc.perform(
-        get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.valid()));
+  void unknownSession() throws Exception {
+    mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session no-such-session"));
+    assertThat(rejectionMessages()).containsExactly("token rejected reason=session");
+    assertNoLogContains("no-such-session");
+  }
+
+  @Test
+  void acceptedSessionLogsNothingAboutRejection() throws Exception {
+    String id = TestSessions.withAccessToken(store, TestTokens.valid());
+    mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session " + id));
     assertThat(rejectionMessages()).isEmpty();
   }
 
@@ -123,7 +135,8 @@ class TokenRejectedLoggingTest {
   void reasonCodesMatchTheSpecifiedEnumeration() {
     assertThat(TokenRejectionReason.values())
         .extracting(TokenRejectionReason::code)
-        .containsExactlyInAnyOrder("expired", "bad_issuer", "bad_azp", "bad_signature", "missing");
+        .containsExactlyInAnyOrder(
+            "expired", "bad_issuer", "bad_azp", "bad_signature", "missing", "session");
     assertThat(TokenRejectionReason.fromCode("bad_azp")).isEqualTo(TokenRejectionReason.BAD_AZP);
     assertThat(TokenRejectionReason.fromCode("something_else"))
         .isEqualTo(TokenRejectionReason.BAD_SIGNATURE);

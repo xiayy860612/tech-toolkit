@@ -2,7 +2,7 @@
 
 每项按"决定 / 理由 / 备选"记录。无遗留 NEEDS CLARIFICATION；R7 有一项需在 Keycloak 侧确认（不阻塞设计）。
 
-> **2026-12-01 变更（R10）**：OIDC 密钥与登录协议细节迁入 platform-service，见文末 R10；下文 R1 中"web 是 OIDC 机密客户端"、R7 中"secret 写入 `PLATFORM_OIDC_CLIENT_SECRET`（web）"均以 R10 为准。
+> **2026-12-01 变更（R10、R11）**：OIDC 密钥、登录协议与令牌会话迁入 platform-service，见文末 R10、R11（R11 取代 R10 中"/token 返回令牌、web 保存会话"的部分）；下文 R1 中"web 是 OIDC 机密客户端"、R7 中"secret 写入 `PLATFORM_OIDC_CLIENT_SECRET`（web）"均以 R10 为准。
 
 ## R1 架构：platform-web 是 BFF，platform-service 是业务服务
 
@@ -82,3 +82,16 @@
 - **理由**：secret 只在一处维护；web 变为纯 BFF，无密码学与协议细节；service 无状态约定不变。
 - **备选**：A) web 生成 state/PKCE、service 仅拼 URL——web 需新增专用 cookie 密钥，service 需信任 web 传入的 nonce/verifier；B) service 服务端保存登录请求——需引入存储，与无状态冲突。均不选。
 - **风险**：新接口匿名可调用（token/refresh 本身需有效 code+attempt 或 refresh token），service 必须仅内网可达；如需再加固，另加 service-to-service 鉴权。service 角色由"纯资源服务器"变为"资源服务器 + OIDC 机密客户端"，`docs/` 中对应表述在 T106 同步。
+
+## R11 令牌与会话迁入 platform-service（2026-12-01 第二次变更，取代 R10 的令牌回传部分）
+
+- **决定**：
+  - 授权码换到的令牌只存于 platform-service 的内存会话；`/api/v1/oidc/session` 只返回不透明会话 id（≥256 位随机），web 把它存进 `HttpOnly` cookie。
+  - 不再提供对外的 `/refresh`；续期由 service 在使用会话时自动完成（访问令牌剩余不足 30 秒即续；同一会话并发续期只有一次进行）。续期被 Keycloak 拒绝则销毁会话（401）；Keycloak 暂不可达则保留会话（502，不踢人）。
+  - 业务接口（`/api/v1/me` 等）改用 `Authorization: Session <id>` 鉴权：service 查会话、必要时续期，再按 `PlatformJwtValidators` 校验访问令牌后取用户信息。原 Bearer JWT 资源服务器通道移除。
+  - 空闲 30 分钟、绝对 8 小时由 service 配置（`PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`），web 不再有这两项。
+  - 会话存储走 `SessionStore` 接口，先用内存实现（单实例）。attempt 仍是无状态的加密凭据。
+- **理由**：令牌不再离开 service，消除 web↔service 链路上令牌明文传输与 web 进程持有 refresh token 的风险，也去掉了对外的 `/refresh`。
+- **代价**：service 从无状态变为有（内存）状态；重启丢会话、不能多实例；会话 id 是 bearer 凭据，service 仍必须仅内网可达，建议后续加 service-to-service 鉴权。
+- **后期扩展（本期不做）——外部服务直接调用**：外部服务按机器对机器处理，不使用会话 id。届时在 Keycloak 为每个外部服务注册客户端，用 client credentials 取 JWT，service 新增一条独立的 Bearer 资源服务器过滤链（按路径前缀与会话链分开，互不通用）；校验由 `azp` 改为 `aud`（需 Keycloak audience mapper，见 R7 备选），并按 scope/role 限制每个调用方可调接口；网关只转发外部路径，`/api/v1/oidc/**` 与会话接口保持仅内网；审计记录调用方 `azp`，限流按客户端区分。现在移除 Bearer 通道不妨碍这件事：它是新增一条链，不是改动现有的会话链。外部接口届时使用独立路径前缀（如 `/external/v1/**`），不在本期定义。
+- **备选**：Redis/DB 持久化（依赖与部署更重，后续再换）；保留 Bearer 通道并存（多一条鉴权路径）——均不选。

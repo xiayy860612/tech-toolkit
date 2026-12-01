@@ -21,11 +21,11 @@ export type MeResult =
 
 const TIMEOUT_MS = 5_000;
 
-/** 以会话访问令牌调用 platform-service `GET /api/v1/me`（令牌只在服务端使用） */
-export async function getMe(accessToken: string): Promise<MeResult> {
+/** 以会话 id 调用 platform-service `GET /api/v1/me`（service 查会话、必要时续期；web 不接触令牌） */
+export async function getMe(sessionId: string): Promise<MeResult> {
   try {
     const res = await fetch(`${getConfig().serviceUrl}/api/v1/me`, {
-      headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+      headers: { authorization: `Session ${sessionId}`, accept: "application/json" },
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

@@ -22,7 +22,7 @@
 - platform-web：Next.js 15（App Router，服务端渲染 + Route Handlers）、React 19、Tailwind CSS 4、shadcn/ui（Radix UI）、lucide-react、`openid-client`（OIDC 客户端）、zod
 - platform-service：Spring Boot 4.1（Spring Security 7 `oauth2-resource-server`）、Spring Web MVC、Actuator（仅 health）
 
-**Storage**: 无数据库。会话保存在 platform-web 服务进程内存（R4：单实例假设，通过窄接口封装便于以后换共享存储）；platform-service 无状态。
+**Storage**: 无数据库。会话保存在 platform-web 服务进程内存（R4：单实例假设，通过窄接口封装便于以后换共享存储）；platform-service 持有内存会话（`SessionStore` 接口，单实例；R11）。
 
 **Testing**:
 - platform-web：Jest + React Testing Library（组件）、Jest（服务端模块：会话、returnTo、续期、退出）、MSW（模拟 Keycloak 端点与 platform-service，按契约校验）、Playwright E2E（1280/1440/1920 三种桌面宽度，真实 Keycloak 容器 + 真实 platform-service）、`@axe-core/playwright`；ESLint、`tsc --noEmit`

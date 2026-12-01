@@ -18,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import tech.toolkit.platform.session.SessionStore;
 import tech.toolkit.platform.support.TestJwtConfig;
 import tech.toolkit.platform.support.TestTokens;
 
@@ -43,6 +44,7 @@ class OidcControllerTest {
   }
 
   @Autowired MockMvc mvc;
+  @Autowired SessionStore store;
 
   @BeforeEach
   void reset() {
@@ -91,57 +93,119 @@ class OidcControllerTest {
   }
 
   @Test
-  void tokenExchangeReturnsTokenSet() throws Exception {
+  void sessionIsCreatedAndHoldsTheTokensServerSide() throws Exception {
     String attempt = loginAttempt();
-    // state/nonce are inside the sealed attempt; use the real sealer via the same secret
     Attempt a =
         new AttemptSealer("test-client-secret", java.time.Clock.systemUTC())
             .open(attempt)
             .orElseThrow();
     IDP.claims = new IdTokenClaims("user-1", a.nonce());
-    postJson(
-            "/api/v1/oidc/token",
-            "{\"attempt\":\"" + attempt + "\",\"code\":\"c\",\"state\":\"" + a.state() + "\"}")
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.sub").value("user-1"))
-        .andExpect(jsonPath("$.accessToken").value("at"))
-        .andExpect(jsonPath("$.expiresIn").value(60));
+    String body =
+        postJson(
+                "/api/v1/oidc/session",
+                "{\"attempt\":\"" + attempt + "\",\"code\":\"c\",\"state\":\"" + a.state() + "\"}")
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.sub").value("user-1"))
+            .andExpect(jsonPath("$.sessionId").isNotEmpty())
+            .andExpect(jsonPath("$.accessToken").doesNotExist())
+            .andExpect(jsonPath("$.refreshToken").doesNotExist())
+            .andExpect(jsonPath("$.idToken").doesNotExist())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String sessionId = com.jayway.jsonpath.JsonPath.read(body, "$.sessionId");
+    org.assertj.core.api.Assertions.assertThat(store.find(sessionId).orElseThrow().accessToken())
+        .isEqualTo("at");
   }
 
   @Test
-  void tokenRejectsBadStateAndMalformedBody() throws Exception {
+  void sessionRejectsBadStateAndMalformedBody() throws Exception {
     String attempt = loginAttempt();
     postJson(
-            "/api/v1/oidc/token",
+            "/api/v1/oidc/session",
             "{\"attempt\":\"" + attempt + "\",\"code\":\"c\",\"state\":\"nope\"}")
-        .andExpect(status().isBadRequest());
-    postJson("/api/v1/oidc/token", "{}").andExpect(status().isBadRequest());
-    postJson("/api/v1/oidc/token", "not json").andExpect(status().isBadRequest());
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    postJson("/api/v1/oidc/session", "{}").andExpect(status().isBadRequest());
+    postJson("/api/v1/oidc/session", "not json").andExpect(status().isBadRequest());
   }
 
   @Test
-  void refreshRejectedIs401AndUnavailableIs502() throws Exception {
-    postJson("/api/v1/oidc/refresh", "{\"refreshToken\":\"rt\"}")
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.accessToken").value("at"));
-    IDP.tokenFailure = new OidcException(OidcException.Kind.REJECTED);
-    postJson("/api/v1/oidc/refresh", "{\"refreshToken\":\"rt\"}")
-        .andExpect(status().isUnauthorized());
+  void sessionMapsIdpDownTo502() throws Exception {
+    String attempt = loginAttempt();
+    Attempt a =
+        new AttemptSealer("test-client-secret", java.time.Clock.systemUTC())
+            .open(attempt)
+            .orElseThrow();
     IDP.tokenFailure = new OidcException(OidcException.Kind.UNAVAILABLE);
-    postJson("/api/v1/oidc/refresh", "{\"refreshToken\":\"rt\"}")
+    postJson(
+            "/api/v1/oidc/session",
+            "{\"attempt\":\"" + attempt + "\",\"code\":\"c\",\"state\":\"" + a.state() + "\"}")
         .andExpect(status().isBadGateway());
-    postJson("/api/v1/oidc/refresh", "{}").andExpect(status().isBadRequest());
   }
 
   @Test
-  void logoutUrlChecksAllowList() throws Exception {
-    postJson(
-            "/api/v1/oidc/logout-url",
-            "{\"postLogoutRedirectUri\":\"http://localhost:3000/\",\"idToken\":\"idt\"}")
+  void refreshAndTokenEndpointsNoLongerExist() throws Exception {
+    postJson("/api/v1/oidc/refresh", "{\"refreshToken\":\"rt\"}").andExpect(status().isNotFound());
+    postJson("/api/v1/oidc/token", "{}").andExpect(status().isNotFound());
+  }
+
+  private String newSession() throws Exception {
+    String attempt = loginAttempt();
+    Attempt a =
+        new AttemptSealer("test-client-secret", java.time.Clock.systemUTC())
+            .open(attempt)
+            .orElseThrow();
+    IDP.claims = new IdTokenClaims("user-1", a.nonce());
+    String body =
+        postJson(
+                "/api/v1/oidc/session",
+                "{\"attempt\":\"" + attempt + "\",\"code\":\"c\",\"state\":\"" + a.state() + "\"}")
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return com.jayway.jsonpath.JsonPath.read(body, "$.sessionId");
+  }
+
+  private ResultActions logout(String authorization, String uri) throws Exception {
+    var req =
+        post("/api/v1/oidc/logout")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"postLogoutRedirectUri\":\"" + uri + "\"}");
+    if (authorization != null) req = req.header("Authorization", authorization);
+    return mvc.perform(req);
+  }
+
+  @Test
+  void logoutDestroysSessionAndReturnsEndSessionUrlWithIdTokenHint() throws Exception {
+    String id = newSession();
+    logout("Session " + id, "http://localhost:3000/")
         .andExpect(status().isOk())
         .andExpect(
-            jsonPath("$.url").value(org.hamcrest.Matchers.startsWith("https://idp.test/logout?")));
-    postJson("/api/v1/oidc/logout-url", "{\"postLogoutRedirectUri\":\"https://evil.test/\"}")
-        .andExpect(status().isBadRequest());
+            jsonPath("$.url").value(org.hamcrest.Matchers.startsWith("https://idp.test/logout?")))
+        .andExpect(
+            jsonPath("$.url").value(org.hamcrest.Matchers.containsString("id_token_hint=idt")));
+    org.assertj.core.api.Assertions.assertThat(store.find(id)).isEmpty();
+  }
+
+  @Test
+  void logoutWithUnknownSessionStillReturnsUrl() throws Exception {
+    logout("Session never-existed", "http://localhost:3000/")
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.url")
+                .value(
+                    org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("id_token_hint"))));
+  }
+
+  @Test
+  void logoutRequiresSessionHeaderAndAllowListedUri() throws Exception {
+    logout(null, "http://localhost:3000/").andExpect(status().isUnauthorized());
+    logout("Bearer x", "http://localhost:3000/").andExpect(status().isUnauthorized());
+    String id = newSession();
+    logout("Session " + id, "https://evil.test/").andExpect(status().isBadRequest());
+    org.assertj.core.api.Assertions.assertThat(store.find(id))
+        .isPresent(); // not destroyed on bad request
   }
 }

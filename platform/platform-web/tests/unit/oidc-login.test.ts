@@ -4,9 +4,9 @@ import { setupServer } from "msw/node";
 import { GET } from "@/app/auth/login/route";
 import { loadConfig } from "@/lib/config";
 import { LOGIN_ATTEMPT_COOKIE, loginAttemptCookieOptions, openAttempt, sealAttempt } from "@/lib/oidc/login-attempt";
-import { IDP_AUTH, REDIRECT_URI, createOidcStub } from "../support/msw/service";
+import { IDP_AUTH, REDIRECT_URI, createServiceStub } from "../support/msw/service";
 
-const svc = createOidcStub();
+const svc = createServiceStub();
 const server = setupServer();
 beforeAll(() => {
   server.use(...(svc.handlers as never[]));

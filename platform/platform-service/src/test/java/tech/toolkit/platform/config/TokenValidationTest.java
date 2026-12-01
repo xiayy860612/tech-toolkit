@@ -20,7 +20,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import tech.toolkit.platform.session.SessionStore;
 import tech.toolkit.platform.support.TestJwtConfig;
+import tech.toolkit.platform.support.TestSessions;
 import tech.toolkit.platform.support.TestTokens;
 
 @SpringBootTest
@@ -34,15 +36,18 @@ import tech.toolkit.platform.support.TestTokens;
 class TokenValidationTest {
 
   @Autowired MockMvc mvc;
+  @Autowired SessionStore store;
 
+  /** Calls /me with a session whose stored access token is {@code token}. */
   private ResultActions call(String token) throws Exception {
-    return mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    String id = TestSessions.withAccessToken(store, token);
+    return mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session " + id));
   }
 
   private void assertUnauthorized(ResultActions result) throws Exception {
     result
         .andExpect(status().isUnauthorized())
-        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Session"))
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.status").value(401))
         .andExpect(jsonPath("$.title").isNotEmpty())
@@ -50,7 +55,7 @@ class TokenValidationTest {
   }
 
   @Test
-  void validTokenIsAccepted() throws Exception {
+  void validSessionIsAccepted() throws Exception {
     call(TestTokens.valid())
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.sub").value("user-1"));
@@ -115,9 +120,26 @@ class TokenValidationTest {
   }
 
   @Test
-  void nonBearerSchemeIsRejected() throws Exception {
+  void bearerAndOtherSchemesAreNotAccepted() throws Exception {
+    assertUnauthorized(
+        mvc.perform(
+            get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.valid())));
     assertUnauthorized(
         mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Basic abc")));
+  }
+
+  @Test
+  void unknownSessionIdIsRejected() throws Exception {
+    assertUnauthorized(
+        mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session does-not-exist")));
+  }
+
+  @Test
+  void sessionWithRejectedAccessTokenIsDestroyed() throws Exception {
+    String id = TestSessions.withAccessToken(store, "not-a-jwt");
+    mvc.perform(get("/api/v1/me").header(HttpHeaders.AUTHORIZATION, "Session " + id))
+        .andExpect(status().isUnauthorized());
+    org.assertj.core.api.Assertions.assertThat(store.find(id)).isEmpty();
   }
 
   @Test
@@ -132,7 +154,10 @@ class TokenValidationTest {
   @Test
   void otherActuatorEndpointsAreNotExposed() throws Exception {
     mvc.perform(
-            get("/actuator/env").header(HttpHeaders.AUTHORIZATION, "Bearer " + TestTokens.valid()))
+            get("/actuator/env")
+                .header(
+                    HttpHeaders.AUTHORIZATION,
+                    "Session " + TestSessions.withAccessToken(store, TestTokens.valid())))
         .andExpect(status().isNotFound());
     mvc.perform(get("/actuator/env")).andExpect(status().isUnauthorized());
   }

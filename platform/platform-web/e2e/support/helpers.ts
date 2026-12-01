@@ -5,6 +5,7 @@ export const WIDTHS = [1280, 1440, 1920] as const;
 export const USER = "alice";
 export const PASSWORD = "alice-pw";
 export const IDP = "http://localhost:4010";
+export const SERVICE = "http://localhost:4020";
 
 /** 在假 IdP 的登录表单提交凭据 */
 export async function submitIdpForm(page: Page, username = USER, password = PASSWORD) {
@@ -16,6 +17,12 @@ export async function submitIdpForm(page: Page, username = USER, password = PASS
 /** 假 IdP 的测试控制端点（reset / end-sessions / unavailable?on=1|0） */
 export async function idpControl(path: string) {
   const res = await fetch(`${IDP}/__test/${path}`, { method: "POST" });
+  expect(res.ok).toBe(true);
+}
+
+/** 假 platform-service 的测试控制端点（expire-idle：把所有会话的"上次活动"推到很早以前） */
+export async function serviceControl(path: string) {
+  const res = await fetch(`${SERVICE}/__test/${path}`, { method: "POST" });
   expect(res.ok).toBe(true);
 }
 
