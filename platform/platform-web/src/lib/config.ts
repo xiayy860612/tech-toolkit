@@ -26,10 +26,8 @@ const duration = (fallback: string) =>
 
 const url = z.url().transform((v) => v.replace(/\/+$/, ""));
 
+/** web 不持有任何 OIDC 配置（issuer、client-id、secret 都只在 platform-service，FR-022） */
 const schema = z.object({
-  PLATFORM_OIDC_ISSUER_URI: url,
-  PLATFORM_OIDC_CLIENT_ID: z.string().min(1).default("s2u2m-platform"),
-  PLATFORM_OIDC_CLIENT_SECRET: z.string().trim().min(1, "PLATFORM_OIDC_CLIENT_SECRET 必填"),
   PLATFORM_BASE_URL: url.default("http://localhost:3000"),
   PLATFORM_SERVICE_URL: url.default("http://localhost:8080"),
   PLATFORM_SESSION_IDLE: duration("30m"),
@@ -37,7 +35,6 @@ const schema = z.object({
 });
 
 export interface PlatformConfig {
-  oidc: { issuerUri: string; clientId: string; clientSecret: string };
   baseUrl: string;
   serviceUrl: string;
   sessionIdleMs: number;
@@ -54,11 +51,6 @@ export function loadConfig(env: Record<string, string | undefined>): PlatformCon
   }
   const e = r.data;
   return {
-    oidc: {
-      issuerUri: e.PLATFORM_OIDC_ISSUER_URI,
-      clientId: e.PLATFORM_OIDC_CLIENT_ID,
-      clientSecret: e.PLATFORM_OIDC_CLIENT_SECRET,
-    },
     baseUrl: e.PLATFORM_BASE_URL,
     serviceUrl: e.PLATFORM_SERVICE_URL,
     sessionIdleMs: e.PLATFORM_SESSION_IDLE,

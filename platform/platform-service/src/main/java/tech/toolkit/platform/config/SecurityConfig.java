@@ -39,7 +39,10 @@ public class SecurityConfig {
         .requestCache(AbstractHttpConfigurer::disable)
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers("/actuator/health").permitAll().anyRequest().authenticated())
+                auth.requestMatchers("/actuator/health", "/api/v1/oidc/**")
+                    .permitAll()
+                    .anyRequest()
+                    .authenticated())
         .oauth2ResourceServer(
             oauth -> oauth.jwt(Customizer.withDefaults()).authenticationEntryPoint(entryPoint))
         .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint));

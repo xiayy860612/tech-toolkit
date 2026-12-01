@@ -248,6 +248,18 @@ S/…/MeControllerTest.java           W/tests/unit/oidc-callback.test.ts
 S/…/TokenRejectedLoggingTest.java   W/tests/unit/service-client.test.ts
 ```
 
+## Phase 7：OIDC 密钥与登录协议迁入 platform-service（2026-12-01 变更，FR-022~024，R10）
+
+**每组先写失败测试，再实现。**
+
+- [x] T100 契约：`contracts/platform-service-api.yaml` 增加 `/api/v1/oidc/{login,token,refresh,logout-url}`（`security: []`；logout-url 需 post-logout 白名单），web 侧 `npm run gen:api`
+- [x] T101 [S] 测试先行：`PlatformPropertiesTest`（新增必填 client-id/secret/allowed-redirect-uris）、`AttemptSealerTest`（篡改/过期/错 state）、`OidcClientServiceTest`、`OidcLoginControllerTest`；`LogHygieneTest` 覆盖 secret/code/token
+- [x] T102 [S] 实现 `oidc/` 包与 `SecurityConfig` permitAll；`application.yml`、`.env.example`、`Dockerfile` 同步
+- [x] T103 [W] 测试先行：更新 `oidc-login`、`oidc-callback`、`config`、`token-refresh`、`logout` 单测；MSW `service.ts` 增加新端点
+- [x] T104 [W] 实现：`config.ts` 删除 OIDC 配置；`service-client` 增加 startLogin/exchangeCode/refresh；login/callback/refresh/logout 改走 service；移除 `openid-client`
+- [x] T105 [W] E2E：`fake-service.mjs` 实现新端点；`playwright.config.ts`、`scripts/security-check.sh`、`Dockerfile`、`.env.example`、`AGENTS.md` 去除 web 侧 secret
+- [ ] T106 文档归档：`docs/achieve-specs/platform.md`、`docs/system-design/platform.md`、`quickstart.md` 同步；两个子项目门禁（lint/typecheck/test:cov/build/security:check、mvn verify）全绿
+
 ## Implementation Strategy
 
 ### MVP 优先

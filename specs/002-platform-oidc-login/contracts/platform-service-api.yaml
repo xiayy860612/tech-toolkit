@@ -27,6 +27,106 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/oidc/login:
+    post:
+      summary: 生成授权 URL 与加密的 attempt（2026-12-01 新增）
+      operationId: startOidcLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [redirectUri]
+              properties:
+                redirectUri: { type: string, format: uri, description: 必须命中 service 的白名单 }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl, attempt]
+                properties:
+                  authorizationUrl: { type: string, format: uri }
+                  attempt: { type: string, description: 加密、带有效期的不透明凭据，由 web 放入 cookie }
+        "400": { description: 回跳地址不在白名单, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /api/v1/oidc/token:
+    post:
+      summary: 用授权码换令牌（2026-12-01 新增）
+      operationId: exchangeOidcCode
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attempt, code, state]
+              properties:
+                attempt: { type: string }
+                code: { type: string }
+                state: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenSet" }
+        "400": { description: attempt 被篡改/过期，或 state 不符, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /api/v1/oidc/refresh:
+    post:
+      summary: 续期令牌（2026-12-01 新增）
+      operationId: refreshOidcTokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenSet" }
+        "401": { description: refresh token 被拒（会话应作废）, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  /api/v1/oidc/logout-url:
+    post:
+      summary: 生成 IdP end_session 地址（2026-12-01 新增）
+      operationId: buildOidcLogoutUrl
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [postLogoutRedirectUri]
+              properties:
+                postLogoutRedirectUri: { type: string, format: uri, description: 必须命中 service 的 post-logout 白名单 }
+                idToken: { type: string }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+        "400": { description: 回跳地址不在白名单, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "502": { description: 身份服务不可用, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   /actuator/health:
     get:
       summary: 探活（只含状态，不需要令牌）
@@ -52,6 +152,15 @@ components:
         displayName: { type: string, minLength: 1 }
         email: { type: [string, "null"] }
         initial: { type: string, minLength: 1, maxLength: 4 }
+    TokenSet:
+      type: object
+      required: [accessToken, expiresIn]
+      properties:
+        sub: { type: string, description: "/token 必有（取自已校验的 id_token）；/refresh 可省略" }
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        idToken: { type: string }
+        expiresIn: { type: integer }
     Problem:
       type: object
       description: RFC 9457；不含令牌与内部细节

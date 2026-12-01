@@ -3,7 +3,7 @@ import nextJest from "next/jest.js";
 const createJestConfig = nextJest({ dir: "./" });
 
 /** ESM-only 依赖需要经 SWC 转换后 Jest 才能 require */
-const esmPackages = ["openid-client", "oauth4webapi", "jose", "msw", "until-async", "@mswjs", "@bundled-es-modules", "rettime", "strict-event-emitter", "outvariant", "is-node-process", "headers-polyfill", "@open-draft"];
+const esmPackages = ["jose", "msw", "until-async", "@mswjs", "@bundled-es-modules", "rettime", "strict-event-emitter", "outvariant", "is-node-process", "headers-polyfill", "@open-draft"];
 
 const config = {
   testEnvironment: "jsdom",

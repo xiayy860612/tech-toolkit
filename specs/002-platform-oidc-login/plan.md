@@ -39,7 +39,8 @@
 - 空闲 30 分钟、绝对 8 小时（SC-010），由 platform-web 会话执行
 - Keycloak 侧会话结束或用户被禁用后，Platform 最迟在 Keycloak 访问令牌有效期内发现（R5）
 - platform-service 只信任 `https://oidc.s2u2m.com/realms/s2u2m` 签发、`azp` 为 `s2u2m-platform` 的令牌（R7）
-- 部署相关值全部来自配置，client-secret 只来自环境变量
+- 部署相关值全部来自配置，client-secret 只来自 **platform-service** 的环境变量；platform-web 不持有任何 OIDC 配置（FR-022，R10）
+- platform-service 新增匿名接口 `/api/v1/oidc/{login,token,refresh}`，仅内网可达，回跳地址白名单（FR-024）；`openid-client` 从 platform-web 移除，OIDC 客户端逻辑改由 platform-service（Nimbus/Spring Security `oauth2-client`）承担
 
 **Scale/Scope**: 管理员级用户，同时在线数十量级；3 个界面（登录入口 / 错误提示、首页、退出确认）+ platform-web 4 个浏览器侧端点 + platform-service 1 个业务端点
 

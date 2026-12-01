@@ -7,7 +7,7 @@
 `platform/` 是平台的管理后台，由两个独立子项目组成：
 
 - **platform-web**：管理后台的 Web 应用，同时是它自己的 BFF（Backend For Frontend）：提供浏览器界面，并在服务端与 Keycloak 完成登录、维护登录状态、代表用户调用 platform-service。浏览器只与 platform-web 通信。
-- **platform-service**：管理后台的业务服务（OAuth 2.0 资源服务器）。只接受 Keycloak 签发的合法令牌，对 platform-web 提供业务接口。本期只有"当前用户"。
+- **platform-service**：管理后台的业务服务（OAuth 2.0 资源服务器 + OIDC 机密客户端）。持有 OIDC client secret，为 platform-web 生成登录地址、换令牌与续期；业务接口只接受 Keycloak 签发的合法令牌。platform-web 不持有任何 OIDC 密钥（2026-12-01 起）。本期只有"当前用户"。
 
 身份由 Keycloak（`https://oidc.s2u2m.com/`，realm `s2u2m`，客户端 `s2u2m-platform`）统一提供。Platform **不保存、不校验用户密码**，凭据只在 Keycloak 的登录页输入。
 
@@ -25,7 +25,7 @@
 
 **登录**
 - 未登录访问任何受保护页面 → 重定向到登录页 `/login?returnTo=<原路径>`，**不会**自动跳 Keycloak；用户在登录页点"使用 Keycloak 登录"后才跳转。已登录用户访问登录页直接进入原路径。
-- 授权码 + PKCE（S256）+ `state` + `nonce`；回跳校验失败（缺失、不匹配、超过 10 分钟）提示"登录请求已失效"并可重试；用户取消、Keycloak 不可达、其他失败分别有中文提示。
+- 授权码 + PKCE（S256）+ `state` + `nonce`（由 platform-service 生成并校验）；回跳校验失败（缺失、不匹配、超过 10 分钟）提示"登录请求已失效"并可重试；用户取消、Keycloak 不可达、其他失败分别有中文提示。
 - 登录成功后新建会话（防会话固定），回到经校验的 `returnTo`。刷新或新开标签页无需重新登录。
 - 任何能在该 realm 成功登录的用户都能进入后台，暂无角色检查。
 

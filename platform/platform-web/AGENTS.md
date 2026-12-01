@@ -2,12 +2,12 @@
 
 遵循仓库根 [`AGENTS.md`](../../AGENTS.md)；本文件补充 platform-web 的技术栈、命令与门禁。规格见 [`specs/002-platform-oidc-login/`](../../specs/002-platform-oidc-login/)，契约见其中 `contracts/platform-web-bff.yaml`（浏览器 ↔ web）与 `contracts/platform-service-api.yaml`（web ↔ service）。
 
-platform-web 是 **BFF**：服务端部分作为 OIDC 机密客户端（`openid-client`，授权码 + PKCE S256，`state` + `nonce`）对接 Keycloak；令牌只存在服务端会话里，浏览器只持有 `HttpOnly; SameSite=Lax`（HTTPS 下加 `Secure`）的不透明会话 cookie；服务端带用户访问令牌调用 platform-service。
+platform-web 是 **BFF**，**不持有任何 OIDC 配置或 secret**：登录地址（授权 URL）、授权码换令牌、令牌续期、退出地址都向 platform-service 的 `/api/v1/oidc/*` 要（client secret、issuer、state/nonce/PKCE 只在 service，web 只透传其加密的 `attempt`）；令牌只存在服务端会话里，浏览器只持有 `HttpOnly; SameSite=Lax`（HTTPS 下加 `Secure`）的不透明会话 cookie；服务端带用户访问令牌调用 platform-service。
 
 ## 技术栈与目录
 
-- TypeScript 5、Node.js 22、Next.js 15（App Router，`src/`）、React 19、Tailwind CSS 4、shadcn/ui 风格组件（Radix，`radix-ui`）、lucide-react、`openid-client`、zod。
-- 测试：Jest + React Testing Library（组件，jsdom）、Jest node 环境（服务端模块）、MSW（Keycloak 与 platform-service 桩，位于 `tests/support/msw/`）、Playwright（E2E，使用 `e2e/` 下的假 IdP 与假 service）。
+- TypeScript 5、Node.js 22、Next.js 15（App Router，`src/`）、React 19、Tailwind CSS 4、shadcn/ui 风格组件（Radix，`radix-ui`）、lucide-react、zod。
+- 测试：Jest + React Testing Library（组件，jsdom）、Jest node 环境（服务端模块）、MSW（platform-service 桩，含 `/api/v1/oidc/*`，位于 `tests/support/msw/`）、Playwright（E2E，使用 `e2e/` 下的假 IdP 与假 service）。
 - 目录：
   - `src/app/`：`(shell)/`（受保护页面：首页、`not-found`、`[...slug]` 兜底）、`login/`（专门登录页：登录方式列表、`?error=` 提示；已登录访问则重定向到 `returnTo`）、`auth/login`、`auth/callback`（Route Handler）、`api/me`
   - `src/components/`：`ui/`（shadcn 供应商代码，覆盖率排除）、`shell/`（侧边栏、顶栏、当前用户 Provider）、`home/`
@@ -36,17 +36,14 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 - 测试先行（red → green → refactor）：新行为或缺陷修复先写会失败的测试。
 - **覆盖率口径：行覆盖率 ≥ 90%**，工具 Jest 内置覆盖率（`coverageThreshold`），CI 同样执行。
 - **排除路径**（只允许放不含业务逻辑的代码，终审在 PR 评审）：`src/components/ui/**`（shadcn 供应商代码）、`**/*.generated.ts`（OpenAPI 生成）、`**/*.d.ts`。
-- ESM-only 依赖（`openid-client`、`jose`、`msw` 等）通过 `jest.config.mjs` 的 `transformIgnorePatterns` 白名单转换；新增 ESM-only 依赖导致 Jest 报 "Must use import to load ES Module" 时，把包名加入该白名单。
+- ESM-only 依赖（`jose`、`msw` 等）通过 `jest.config.mjs` 的 `transformIgnorePatterns` 白名单转换；新增 ESM-only 依赖导致 Jest 报 "Must use import to load ES Module" 时，把包名加入该白名单。
 
 ## 环境变量与示例配置
 
-见 `.env.example`（仅占位值）。真实值只通过部署环境注入，禁止入库。缺少 `PLATFORM_OIDC_CLIENT_SECRET` 时，首次读取配置即抛错。
+见 `.env.example`（仅占位值）。真实值只通过部署环境注入，禁止入库。**web 没有 OIDC 相关环境变量**（`PLATFORM_OIDC_*` 只配置在 platform-service，见其 `AGENTS.md`）；`scripts/security-check.sh` 会检查 web 源码与依赖没有重新引入它们。
 
 | 变量 | 说明 | 默认 |
 |---|---|---|
-| `PLATFORM_OIDC_ISSUER_URI` | Keycloak realm 的 issuer 地址 | 必填 |
-| `PLATFORM_OIDC_CLIENT_ID` | OIDC 客户端 id | `s2u2m-platform` |
-| `PLATFORM_OIDC_CLIENT_SECRET` | OIDC 客户端 secret（机密客户端） | 必填 |
 | `PLATFORM_BASE_URL` | 本应用对外地址；用于回调地址与重定向；`https` 时 cookie 带 `Secure` | `http://localhost:3000` |
 | `PLATFORM_SERVICE_URL` | platform-service 内网地址 | `http://localhost:8080` |
 | `PLATFORM_SESSION_IDLE` | 空闲失效时长 | `30m` |
@@ -68,7 +65,7 @@ npm run gen:api      # 由 platform-service 契约重新生成 src/lib/service-c
 
 ## Docker
 
-本应用以容器运行。`Dockerfile`（多阶段：`npm ci` → `npm run build` → `node:22-alpine` 运行，`node` 用户，带健康检查）与 `.dockerignore`（排除 `node_modules/`、`.next/`、`.env*`、密钥文件）在本目录；含真实 client secret 的 `.env.local` 不会进入构建上下文，镜像里没有任何秘密。
+本应用以容器运行。`Dockerfile`（多阶段：`npm ci` → `npm run build` → `node:22-alpine` 运行，`node` 用户，带健康检查）与 `.dockerignore`（排除 `node_modules/`、`.next/`、`.env*`、密钥文件）在本目录；`.env.local` 不会进入构建上下文，镜像里没有任何秘密（web 本身也不持有 client secret）。
 
 ```bash
 cd platform/platform-web
@@ -76,13 +73,13 @@ docker build -t platform-web .
 docker run --rm -p 3000:3000 --env-file <含下列变量的本地文件> platform-web
 ```
 
-- 运行时必须注入：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_CLIENT_SECRET`（必填）、`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`（容器内要指向 platform-service 的内网地址，不能是 `localhost`），以及可选的 `PLATFORM_OIDC_CLIENT_ID`、`PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`。
+- 运行时需注入：`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`（容器内要指向 platform-service 的内网地址，不能是 `localhost`），以及可选的 `PLATFORM_SESSION_IDLE`、`PLATFORM_SESSION_ABSOLUTE`。OIDC 的 issuer、client-id、client secret 与回跳白名单在 platform-service 配置，其白名单须包含 `{PLATFORM_BASE_URL}/auth/callback` 与 `{PLATFORM_BASE_URL}/`。
 - 会话在进程内存，**只能运行一个容器实例**，重启后所有人需重新登录。
 - 运行阶段带完整 `node_modules`（`next.config.ts` 运行需要），镜像较大；后续若改用 `output: "standalone"`，需同时调整 e2e 对 `next start` 的使用。
 
 ## E2E 与假件（`e2e/`）
 
-- `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020）、`npm run build && next start -p 3100`（client secret 用测试值 `e2e-client-secret`）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
+- `npm run e2e` 会通过 `playwright.config.ts` 的 `webServer` 启动：假 IdP（`e2e/support/fake-idp.mjs`，端口 4010）、假 platform-service（`e2e/support/fake-service.mjs`，端口 4020，实现 `/api/v1/me` 与 `/api/v1/oidc/*`，client secret 测试值 `e2e-client-secret` 只交给它）、`npm run build && next start -p 3100`（web 进程没有任何 OIDC 配置）。**无需真实 Keycloak，也不下载浏览器**（使用本机 Playwright 缓存里的 chromium）。
 - 假 IdP 用 jose 生成 RS256 密钥，行为：
   - discovery、jwks；
   - authorize：无 IdP 会话 cookie 时返回**登录表单**（固定测试账号 `alice` / `alice-pw`，仅测试用；其他账号或错误密码停留在表单并显示"用户名或密码错误"），成功后写 IdP 会话 cookie 并 302 回 `redirect_uri`（带 `code` 与原 `state`）；已有 IdP 会话则自动放行（模拟 SSO）；

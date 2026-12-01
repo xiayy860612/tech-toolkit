@@ -148,6 +148,9 @@
 
 - **FR-019**：platform-web 与 platform-service MUST 作为两个独立子项目放在仓库根目录的 `platform/` 下，各自有独立的说明文档（`AGENTS.md`）、测试与质量门禁。
 - **FR-020**：Keycloak 的地址、realm、客户端标识、回跳地址等部署相关信息 MUST 通过配置提供，不写死在代码中；任何密钥 MUST NOT 提交到仓库。
+- **FR-022**（2026-12-01 变更）：OIDC 客户端密钥（client secret）、client-id、issuer 与允许的回跳地址 MUST 只在 platform-service 配置（环境变量）；platform-web MUST NOT 持有或读取任何 OIDC 密钥或 issuer 配置，也 MUST NOT 把它们打入浏览器包。
+- **FR-023**（2026-12-01 变更）：platform-web MUST 从 platform-service 获取登录地址（授权 URL）；授权码换令牌、令牌续期 MUST 由 platform-service 执行，platform-web 只保存其返回的令牌于服务端会话。
+- **FR-024**（2026-12-01 变更）：登录请求（state、nonce、PKCE）MUST 由 platform-service 生成，并以加密、带有效期、防篡改的不透明凭据（attempt）交给 platform-web 经 cookie 透传；platform-service 保持无状态、无数据库。回跳地址 MUST 命中 platform-service 的白名单，否则拒绝。
 - **FR-021**：系统 MUST 记录登录成功、登录失败、退出、登录过期这几类事件，供运维排查；日志 MUST NOT 包含密码、令牌原文或其他敏感信息。
 
 ### Key Entities *(include if feature involves data)*

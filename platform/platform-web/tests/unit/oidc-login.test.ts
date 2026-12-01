@@ -1,47 +1,35 @@
 /** @jest-environment node */
-import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { setupServer } from "msw/node";
 import { GET } from "@/app/auth/login/route";
-import { getConfig, loadConfig } from "@/lib/config";
-import { LOGIN_ATTEMPT_COOKIE, loginAttemptCookieOptions, openAttempt } from "@/lib/oidc/login-attempt";
-import { resetOidcConfigCache } from "@/lib/oidc/client";
-import { ISSUER, REDIRECT_URI, createKeycloakStub } from "../support/msw/keycloak";
+import { loadConfig } from "@/lib/config";
+import { LOGIN_ATTEMPT_COOKIE, loginAttemptCookieOptions, openAttempt, sealAttempt } from "@/lib/oidc/login-attempt";
+import { IDP_AUTH, REDIRECT_URI, createOidcStub } from "../support/msw/service";
 
-let kc: Awaited<ReturnType<typeof createKeycloakStub>>;
+const svc = createOidcStub();
 const server = setupServer();
-beforeAll(async () => {
-  kc = await createKeycloakStub();
-  server.use(...kc.handlers);
+beforeAll(() => {
+  server.use(...(svc.handlers as never[]));
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
-  kc.mode = "ok";
-  resetOidcConfigCache();
+  svc.mode = "ok";
+  svc.loginRequests = [];
 });
 afterAll(() => server.close());
 
 const login = (qs = "") => GET(new NextRequest(`http://localhost:3000/auth/login${qs}`));
 
 describe("GET /auth/login", () => {
-  it("302 到 Keycloak 授权端点，带 state、nonce、PKCE S256", async () => {
+  it("向 platform-service 取登录地址并 302（web 只传回跳地址，不生成 state/PKCE）", async () => {
     const res = await login("?returnTo=/users");
     expect(res.status).toBe(302);
     const url = new URL(res.headers.get("location")!);
-    expect(`${url.origin}${url.pathname}`).toBe(`${ISSUER}/protocol/openid-connect/auth`);
-    const p = url.searchParams;
-    expect(p.get("response_type")).toBe("code");
-    expect(p.get("client_id")).toBe("s2u2m-platform");
-    expect(p.get("redirect_uri")).toBe(REDIRECT_URI);
-    expect(p.get("scope")).toContain("openid");
-    expect(p.get("code_challenge_method")).toBe("S256");
-    expect(p.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(p.get("state")!.length).toBeGreaterThanOrEqual(16);
-    expect(p.get("nonce")!.length).toBeGreaterThanOrEqual(16);
-    expect(url.searchParams.has("code_verifier")).toBe(false);
+    expect(`${url.origin}${url.pathname}`).toBe(IDP_AUTH);
+    expect(svc.loginRequests).toEqual([{ redirectUri: REDIRECT_URI }]);
   });
 
-  it("写 LoginAttempt cookie：HttpOnly、SameSite=Lax、≤10 分钟，内容与授权请求一致且校验过 returnTo", async () => {
+  it("写 LoginAttempt cookie：HttpOnly、SameSite=Lax、≤10 分钟，只含 service 的 attempt 与已校验的 returnTo", async () => {
     const res = await login("?returnTo=/users");
     const cookie = res.cookies.get(LOGIN_ATTEMPT_COOKIE)!;
     expect(cookie.httpOnly).toBe(true);
@@ -49,65 +37,64 @@ describe("GET /auth/login", () => {
     expect(cookie.maxAge).toBeLessThanOrEqual(600);
     expect(cookie.secure).toBeFalsy();
 
-    const p = new URL(res.headers.get("location")!).searchParams;
-    const attempt = openAttempt(cookie.value, getConfig().oidc.clientSecret)!;
-    expect(attempt.state).toBe(p.get("state"));
-    expect(attempt.nonce).toBe(p.get("nonce"));
+    const attempt = openAttempt(cookie.value)!;
+    expect(attempt.attempt).toBe(new URL(res.headers.get("location")!).searchParams.get("attempt"));
     expect(attempt.returnTo).toBe("/users");
-    expect(createHash("sha256").update(attempt.codeVerifier).digest("base64url")).toBe(p.get("code_challenge"));
-    // codeVerifier 不以明文出现在 cookie 里
-    expect(cookie.value).not.toContain(attempt.codeVerifier);
+    expect(Object.keys(attempt).sort()).toEqual(["attempt", "createdAt", "returnTo"]);
   });
 
   it.each(["?returnTo=//evil.example", "?returnTo=https://x", "?returnTo=/%5Cevil", ""])(
     "非法或缺省 returnTo(%s) 回落 /",
     async (qs) => {
-      const attempt = openAttempt(
-        (await login(qs)).cookies.get(LOGIN_ATTEMPT_COOKIE)!.value,
-        getConfig().oidc.clientSecret,
-      )!;
+      const attempt = openAttempt((await login(qs)).cookies.get(LOGIN_ATTEMPT_COOKIE)!.value)!;
       expect(attempt.returnTo).toBe("/");
     },
   );
 
-  it("每次发起的 state/nonce 都不同", async () => {
-    const a = new URL((await login()).headers.get("location")!).searchParams;
-    const b = new URL((await login()).headers.get("location")!).searchParams;
-    expect(a.get("state")).not.toBe(b.get("state"));
-    expect(a.get("nonce")).not.toBe(b.get("nonce"));
+  it("每次发起都向 service 取新的 attempt", async () => {
+    const a = openAttempt((await login()).cookies.get(LOGIN_ATTEMPT_COOKIE)!.value)!;
+    const b = openAttempt((await login()).cookies.get(LOGIN_ATTEMPT_COOKIE)!.value)!;
+    expect(a.attempt).not.toBe(b.attempt);
   });
 
-  it("Keycloak 不可达 → /login?error=idp_unavailable，且不写 cookie", async () => {
-    kc.mode = "down";
+  it.each([
+    ["down", "idp_unavailable"],
+    ["server_error", "idp_unavailable"],
+    ["bad_request", "failed"],
+  ] as const)("service %s → /login?error=%s，且不写 cookie", async (mode, code) => {
+    svc.mode = mode;
     const res = await login();
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("http://localhost:3000/login?error=idp_unavailable");
+    expect(res.headers.get("location")).toBe(`http://localhost:3000/login?error=${code}`);
     expect(res.cookies.get(LOGIN_ATTEMPT_COOKIE)).toBeUndefined();
   });
 });
 
 describe("loginAttemptCookieOptions", () => {
   it("HTTPS 部署带 Secure", () => {
-    const cfg = loadConfig({
-      PLATFORM_OIDC_ISSUER_URI: ISSUER,
-      PLATFORM_OIDC_CLIENT_SECRET: "x",
-      PLATFORM_BASE_URL: "https://p.example.com",
-    });
-    expect(loginAttemptCookieOptions(cfg).secure).toBe(true);
+    expect(loginAttemptCookieOptions(loadConfig({ PLATFORM_BASE_URL: "https://p.example.com" })).secure).toBe(true);
   });
 });
 
 describe("openAttempt", () => {
-  it("篡改、错误密钥、非法输入、过期都返回 null", async () => {
-    const secret = getConfig().oidc.clientSecret;
-    const value = (await login()).cookies.get(LOGIN_ATTEMPT_COOKIE)!.value;
-    expect(openAttempt(value, secret)).not.toBeNull();
-    expect(openAttempt(value.slice(0, -2) + "xx", secret)).toBeNull();
-    expect(openAttempt(value, "other-secret")).toBeNull();
-    expect(openAttempt(undefined, secret)).toBeNull();
-    expect(openAttempt("", secret)).toBeNull();
-    expect(openAttempt("abc", secret)).toBeNull();
-    expect(openAttempt(value, secret, Date.now() + 11 * 60_000)).toBeNull();
-    expect(openAttempt(value, secret, Date.now() + 9 * 60_000)).not.toBeNull();
+  const fresh = () => sealAttempt({ attempt: "a1", returnTo: "/x", createdAt: new Date().toISOString() });
+
+  it("正常往返", () => {
+    expect(openAttempt(fresh())).toMatchObject({ attempt: "a1", returnTo: "/x" });
+  });
+
+  it("缺失、非法输入、结构不符、过期都返回 null", () => {
+    expect(openAttempt(undefined)).toBeNull();
+    expect(openAttempt("")).toBeNull();
+    expect(openAttempt("abc")).toBeNull();
+    expect(openAttempt(Buffer.from('{"attempt":1}').toString("base64url"))).toBeNull();
+    expect(openAttempt(Buffer.from("[]").toString("base64url"))).toBeNull();
+    expect(openAttempt(fresh(), Date.now() + 11 * 60_000)).toBeNull();
+    expect(openAttempt(fresh(), Date.now() + 9 * 60_000)).not.toBeNull();
+  });
+
+  it("returnTo 被改成外部地址时，读取时回落 /", () => {
+    const forged = sealAttempt({ attempt: "a1", returnTo: "https://evil.example", createdAt: new Date().toISOString() });
+    expect(openAttempt(forged)!.returnTo).toBe("/");
   });
 });

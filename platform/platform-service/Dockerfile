@@ -4,7 +4,9 @@
 # 构建：在 platform/platform-service/ 下执行  docker build -t platform-service .
 # 运行：必须通过环境变量提供（无默认值，缺任一项启动失败）：
 #   PLATFORM_OIDC_ISSUER_URI         令牌签发者，例如 https://oidc.s2u2m.com/realms/s2u2m
-#   PLATFORM_OIDC_AUTHORIZED_PARTY   要求的 azp，例如 s2u2m-platform
+#   PLATFORM_OIDC_AUTHORIZED_PARTY   要求的 azp（同时是 OIDC client id），例如 s2u2m-platform
+#   PLATFORM_OIDC_CLIENT_SECRET      OIDC 客户端密钥（部署环境注入，不入镜像）
+#   PLATFORM_OIDC_ALLOWED_REDIRECT_URIS / PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS  回跳白名单（逗号分隔）
 # 此镜像只在内网被 platform-web 访问，不要把 8080 直接暴露给公网。
 
 FROM maven:3.9-eclipse-temurin-21 AS build

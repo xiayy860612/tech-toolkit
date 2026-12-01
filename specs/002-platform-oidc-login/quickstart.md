@@ -9,7 +9,7 @@
 - Keycloak 客户端 `s2u2m-platform`：**Client authentication 已开启、PKCE Method 已设为 S256**（2026-11-29 已在 Keycloak 控制台完成并保存）。仍需运维确认或补齐：
   - Valid redirect URIs 含 `http://localhost:3000/auth/callback`（部署时再加 `{PLATFORM_BASE_URL}/auth/callback`）；
   - Valid post logout redirect URIs 含 `http://localhost:3000/`；
-  - 在 Credentials 页取 Client secret，只放本地环境变量，不进仓库。
+  - 在 Credentials 页取 Client secret，只放 **platform-service** 的本地环境变量，不进仓库；platform-web 不需要它。
 
 ## 配置（环境变量，名称为约定，以各自 `.env.example` 为准）
 
@@ -17,9 +17,6 @@ platform-web：
 
 | 变量 | 说明 | 示例/默认 |
 |---|---|---|
-| `PLATFORM_OIDC_ISSUER_URI` | Keycloak issuer | `https://oidc.s2u2m.com/realms/s2u2m` |
-| `PLATFORM_OIDC_CLIENT_ID` | 客户端标识 | `s2u2m-platform` |
-| `PLATFORM_OIDC_CLIENT_SECRET` | 客户端密钥（**必填，不入库**） | — |
 | `PLATFORM_BASE_URL` | 对外地址（回跳与退出后回跳） | `http://localhost:3000` |
 | `PLATFORM_SERVICE_URL` | platform-service 内网地址 | `http://localhost:8080` |
 | `PLATFORM_SESSION_IDLE` / `PLATFORM_SESSION_ABSOLUTE` | 空闲 / 绝对时长 | `30m` / `8h` |
@@ -29,9 +26,12 @@ platform-service：
 | 变量 | 说明 | 示例/默认 |
 |---|---|---|
 | `PLATFORM_OIDC_ISSUER_URI` | 令牌签发者，用于取 JWKS 与校验 `iss` | `https://oidc.s2u2m.com/realms/s2u2m` |
-| `PLATFORM_OIDC_AUTHORIZED_PARTY` | 要求的 `azp` | `s2u2m-platform` |
+| `PLATFORM_OIDC_AUTHORIZED_PARTY` | 要求的 `azp`，同时是 client id | `s2u2m-platform` |
+| `PLATFORM_OIDC_CLIENT_SECRET` | 客户端密钥（**必填，不入库**） | — |
+| `PLATFORM_OIDC_ALLOWED_REDIRECT_URIS` | 登录回跳白名单（逗号分隔） | `http://localhost:3000/auth/callback` |
+| `PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS` | 退出后回跳白名单（逗号分隔） | `http://localhost:3000/` |
 
-缺少 `PLATFORM_OIDC_CLIENT_SECRET` 时 platform-web 启动即失败。
+缺少任一 `PLATFORM_OIDC_*` 时 platform-service 启动即失败；platform-web 不再有 OIDC 配置。
 
 ## 启动（本地）
 
