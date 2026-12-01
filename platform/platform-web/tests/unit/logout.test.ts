@@ -3,21 +3,19 @@ import { NextRequest } from "next/server";
 import { setupServer } from "msw/node";
 import { POST } from "@/app/auth/logout/route";
 import { isSameOrigin } from "@/lib/security/same-origin";
-import { resetOidcConfigCache } from "@/lib/oidc/client";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
 import { getSessionStore } from "@/lib/session/store";
-import { ISSUER, createKeycloakStub } from "../support/msw/keycloak";
+import { IDP_LOGOUT, createOidcStub } from "../support/msw/service";
 
-let kc: Awaited<ReturnType<typeof createKeycloakStub>>;
+const kc = createOidcStub();
 const server = setupServer();
-beforeAll(async () => {
-  kc = await createKeycloakStub();
-  server.use(...kc.handlers);
+beforeAll(() => {
+  server.use(...(kc.handlers as never[]));
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
   kc.mode = "ok";
-  resetOidcConfigCache();
+  kc.logoutRequests = [];
   jest.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -40,16 +38,17 @@ const call = (headers: Record<string, string>, sid?: string, url = "http://local
   POST(new NextRequest(url, { method: "POST", headers: { ...headers, ...(sid ? { cookie: `${SESSION_COOKIE}=${sid}` } : {}) } }));
 
 describe("POST /auth/logout 成功", () => {
-  it("销毁会话、清除 cookie、返回 Keycloak end_session 地址（固定回跳）", async () => {
+  it("销毁会话、清除 cookie、向 service 取 end_session 地址（固定回跳）", async () => {
     const s = await newSession();
     const res = await call(GOOD, s.id, "http://localhost:3000/auth/logout?post_logout_redirect_uri=https://evil.example");
     expect(res.status).toBe(200);
     const { redirectUrl } = await res.json();
     const u = new URL(redirectUrl);
-    expect(`${u.origin}${u.pathname}`).toBe(`${ISSUER}/protocol/openid-connect/logout`);
+    expect(`${u.origin}${u.pathname}`).toBe(IDP_LOGOUT);
     expect(u.searchParams.get("id_token_hint")).toBe("idt-secret");
     expect(u.searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:3000/");
     expect(redirectUrl).not.toContain("evil");
+    expect(kc.logoutRequests).toEqual([{ postLogoutRedirectUri: "http://localhost:3000/", idToken: "idt-secret" }]);
     expect(await getSessionStore().get(s.id)).toBeNull();
     const c = res.cookies.get(SESSION_COOKIE)!;
     expect(c.value).toBe("");
@@ -93,7 +92,7 @@ describe("POST /auth/logout 幂等与失败", () => {
     expect(await res.json()).toEqual({ redirectUrl: "/login" });
   });
 
-  it("Keycloak 不可达 → 503 service_unavailable，会话保留", async () => {
+  it("service 不可达 → 503 service_unavailable，会话保留", async () => {
     const s = await newSession();
     kc.mode = "down";
     const res = await call(GOOD, s.id);

@@ -6,23 +6,20 @@ import { GET as login } from "@/app/auth/login/route";
 import { GET as callback } from "@/app/auth/callback/route";
 import { GET as apiMe } from "@/app/api/me/route";
 import { POST as logout } from "@/app/auth/logout/route";
-import { resetOidcConfigCache } from "@/lib/oidc/client";
 import { LOGIN_ATTEMPT_COOKIE } from "@/lib/oidc/login-attempt";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
 import { getSessionStore } from "@/lib/session/store";
-import { CLIENT_SECRET, createKeycloakStub } from "../support/msw/keycloak";
-import { ME, SERVICE_URL } from "../support/msw/service";
+import { ME, SERVICE_URL, createOidcStub } from "../support/msw/service";
 
-/** SC-007 / FR-021：完整流程产生的所有日志输出都不含密码、令牌、授权码、state、nonce、client secret */
-let kc: Awaited<ReturnType<typeof createKeycloakStub>>;
+/** SC-007 / FR-021：完整流程产生的所有日志输出都不含密码、令牌、授权码、state、attempt */
+const kc = createOidcStub();
 let serviceMode: "ok" | "reject" = "ok";
 const server = setupServer();
 const lines: string[] = [];
 
-beforeAll(async () => {
-  kc = await createKeycloakStub();
+beforeAll(() => {
   server.use(
-    ...kc.handlers,
+    ...(kc.handlers as never[]),
     http.get(`${SERVICE_URL}/api/v1/me`, () =>
       serviceMode === "ok" ? HttpResponse.json(ME) : new HttpResponse(null, { status: 401 }),
     ),
@@ -33,7 +30,6 @@ beforeEach(() => {
   lines.length = 0;
   serviceMode = "ok";
   kc.mode = "ok";
-  resetOidcConfigCache();
   for (const m of ["log", "info", "warn", "error", "debug"] as const) {
     jest.spyOn(console, m).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" ")));
   }
@@ -47,7 +43,7 @@ async function fullLogin() {
   const res = await login(new NextRequest("http://localhost:3000/auth/login?returnTo=/users"));
   const loc = new URL(res.headers.get("location")!);
   const state = loc.searchParams.get("state")!;
-  const nonce = loc.searchParams.get("nonce")!;
+  const nonce = loc.searchParams.get("attempt")!;
   const code = kc.authorize(loc);
   const attempt = res.cookies.get(LOGIN_ATTEMPT_COOKIE)!.value;
   const back = await callback(
@@ -65,7 +61,7 @@ const me = (sid: string) =>
 
 describe("日志卫生", () => {
   it("登录、/api/me、续期被拒、service 拒绝、退出，输出里没有任何敏感值", async () => {
-    const secrets: string[] = [CLIENT_SECRET];
+    const secrets: string[] = [];
 
     // 成功登录 + 取用户
     const a = await fullLogin();
@@ -79,11 +75,11 @@ describe("日志卫生", () => {
     expect((await me(b.sid)).status).toBe(401);
     serviceMode = "ok";
 
-    // 续期被拒：令牌即将过期且 Keycloak 返回 invalid_grant
+    // 续期被拒：令牌即将过期且 service 返回 401
     const c = await fullLogin();
     secrets.push(c.session.accessToken, c.session.refreshToken!, c.session.idToken!);
     await getSessionStore().update(c.sid, { accessTokenExpiresAt: new Date(Date.now() + 1_000).toISOString() });
-    kc.mode = "invalid_grant";
+    kc.mode = "rejected";
     expect((await me(c.sid)).status).toBe(401);
     kc.mode = "ok";
 

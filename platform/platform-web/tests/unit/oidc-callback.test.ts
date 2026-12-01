@@ -3,27 +3,23 @@ import { NextRequest } from "next/server";
 import { setupServer } from "msw/node";
 import { GET as login } from "@/app/auth/login/route";
 import { GET as callback } from "@/app/auth/callback/route";
-import { resetOidcConfigCache } from "@/lib/oidc/client";
 import { LOGIN_ATTEMPT_COOKIE } from "@/lib/oidc/login-attempt";
 import { SESSION_COOKIE, sessionCookieOptions } from "@/lib/session/cookie";
 import { getSessionStore } from "@/lib/session/store";
 import { loadConfig } from "@/lib/config";
-import { createKeycloakStub } from "../support/msw/keycloak";
+import { createOidcStub } from "../support/msw/service";
 
-let kc: Awaited<ReturnType<typeof createKeycloakStub>>;
+const kc = createOidcStub();
 const server = setupServer();
 let auditSpy: jest.SpyInstance;
 
-beforeAll(async () => {
-  kc = await createKeycloakStub();
-  server.use(...kc.handlers);
+beforeAll(() => {
+  server.use(...(kc.handlers as never[]));
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
   kc.mode = "ok";
-  kc.nonceOverride = undefined;
   kc.tokenRequests = [];
-  resetOidcConfigCache();
   auditSpy = jest.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -107,10 +103,11 @@ describe("GET /auth/callback 成功", () => {
     expect(await getSessionStore().get(old.id)).toBeNull();
   });
 
-  it("token 请求带 code_verifier 与 client 认证，并记录 login_success（不含令牌）", async () => {
+  it("交给 service 换令牌的请求只含 attempt、code、state，并记录 login_success（不含令牌）", async () => {
     const s = await start();
     await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie });
-    expect(kc.tokenRequests[0].get("code_verifier")).toBeTruthy();
+    expect(Object.keys(kc.tokenRequests[0]).sort()).toEqual(["attempt", "code", "state"]);
+    expect(kc.tokenRequests[0]).toMatchObject({ code: s.code, state: s.state });
     const line = auditSpy.mock.calls.map((c) => c[0] as string).find((l) => l.includes("login_success"))!;
     const rec = JSON.parse(line);
     expect(rec).toMatchObject({ event: "login_success", sub: "user-1" });
@@ -131,7 +128,7 @@ describe("GET /auth/callback 失败", () => {
     failure(await back({ code: s.code }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }), "request_expired");
   });
 
-  it("state 不匹配 → request_expired", async () => {
+  it("state 不匹配（service 返回 400）→ request_expired", async () => {
     const s = await start();
     failure(
       await back({ code: s.code, state: "other" }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }),
@@ -164,7 +161,7 @@ describe("GET /auth/callback 失败", () => {
     );
   });
 
-  it("Keycloak 其他 error → failed", async () => {
+  it("IdP 其他 error → failed", async () => {
     const s = await start();
     failure(
       await back({ error: "server_error", state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }),
@@ -177,29 +174,23 @@ describe("GET /auth/callback 失败", () => {
     failure(await back({ state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }), "failed");
   });
 
-  it("换令牌时 Keycloak 不可达 → idp_unavailable", async () => {
+  it("换令牌时 service 不可达 → idp_unavailable", async () => {
     const s = await start();
     kc.mode = "down";
     failure(await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }), "idp_unavailable");
   });
 
-  it("Keycloak 5xx → idp_unavailable", async () => {
+  it("service 返回 502 → idp_unavailable", async () => {
     const s = await start();
     kc.mode = "server_error";
     failure(await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }), "idp_unavailable");
   });
 
-  it("code 被拒（invalid_grant）→ failed", async () => {
+  it("code 被拒或 attempt 无效（service 返回 400）→ request_expired，且不创建会话", async () => {
     const s = await start();
-    kc.mode = "invalid_grant";
-    failure(await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie }), "failed");
-  });
-
-  it("id_token 的 nonce 不符 → failed，且不创建会话", async () => {
-    const s = await start();
-    kc.nonceOverride = "attacker-nonce";
+    kc.mode = "bad_request";
     const res = await back({ code: s.code, state: s.state }, { [LOGIN_ATTEMPT_COOKIE]: s.attemptCookie });
-    failure(res, "failed");
+    failure(res, "request_expired");
     expect(res.cookies.get(SESSION_COOKIE)).toBeUndefined();
   });
 
@@ -226,7 +217,7 @@ describe("并发登录（两个标签页）", () => {
 
 describe("sessionCookieOptions", () => {
   const cfg = (url: string) =>
-    loadConfig({ PLATFORM_OIDC_ISSUER_URI: "https://kc.test/r", PLATFORM_OIDC_CLIENT_SECRET: "x", PLATFORM_BASE_URL: url });
+    loadConfig({ PLATFORM_BASE_URL: url });
   it("HTTPS 部署带 Secure，且 HttpOnly + SameSite=Lax", () => {
     expect(sessionCookieOptions(cfg("https://p.example.com"))).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true, path: "/" });
   });

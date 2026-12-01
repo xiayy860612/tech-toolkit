@@ -21,13 +21,18 @@ done < <(find src/lib -type f \( -name '*.ts' -o -name '*.tsx' \) ! -name '*.d.t
 if [ ! -d .next/static ]; then
   err ".next/static 不存在，请先运行 npm run build"
 else
-  for term in client_secret refresh_token id_token_hint PLATFORM_OIDC_CLIENT_SECRET; do
+  for term in client_secret refresh_token id_token_hint PLATFORM_OIDC_CLIENT_SECRET PLATFORM_OIDC_ISSUER_URI; do
     if grep -rqIF -- "$term" .next/static; then err "浏览器包含有字样 \"$term\""; fi
   done
   for var in PLATFORM_OIDC_CLIENT_SECRET; do
     val="${!var:-}"
     if [ "${#val}" -ge 8 ] && grep -rqIF -- "$val" .next/static; then err "浏览器包含有环境变量 $var 的值"; fi
   done
+fi
+
+# 2b) web 不得再持有 OIDC 配置（secret/issuer 只在 platform-service，FR-022）。
+if grep -rnE 'PLATFORM_OIDC_|openid-client' src package.json >/dev/null 2>&1; then
+  err "web 源码或依赖仍引用 PLATFORM_OIDC_* / openid-client（OIDC 配置应只在 platform-service）"
 fi
 
 # 3) 仓库（已跟踪 + 未忽略的新文件）不得含疑似秘密：JWT 形态、client_secret=<8 位以上非占位值>。

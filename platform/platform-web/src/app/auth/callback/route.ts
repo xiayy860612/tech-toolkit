@@ -2,14 +2,14 @@ import "server-only";
 import { NextResponse, type NextRequest } from "next/server";
 import { logAudit, requestIdOf } from "@/lib/audit";
 import { getConfig } from "@/lib/config";
-import { classifyOidcError, exchangeCode } from "@/lib/oidc/client";
 import { LOGIN_ATTEMPT_COOKIE, loginAttemptCookieOptions, openAttempt } from "@/lib/oidc/login-attempt";
 import { SESSION_COOKIE, sessionCookieOptions } from "@/lib/session/cookie";
+import { OidcServiceError, exchangeCode } from "@/lib/service-client/oidc";
 import { getSessionStore } from "@/lib/session/store";
 
 type FailureCode = "request_expired" | "cancelled" | "idp_unavailable" | "failed";
 
-/** Keycloak 登录回调：校验 state/nonce/PKCE，换令牌，新建会话 */
+/** 登录回调：把 attempt、code、state 交给 platform-service 校验并换令牌，再新建会话 */
 export async function GET(request: NextRequest) {
   const config = getConfig();
   const requestId = requestIdOf(request);
@@ -22,17 +22,23 @@ export async function GET(request: NextRequest) {
     return res;
   };
 
-  const attempt = openAttempt(request.cookies.get(LOGIN_ATTEMPT_COOKIE)?.value, config.oidc.clientSecret);
-  if (!attempt || !params.get("state") || params.get("state") !== attempt.state) return fail("request_expired");
+  const attempt = openAttempt(request.cookies.get(LOGIN_ATTEMPT_COOKIE)?.value);
+  const state = params.get("state");
+  if (!attempt || !state) return fail("request_expired");
 
   const error = params.get("error");
   if (error) return fail(error === "access_denied" ? "cancelled" : "failed");
 
+  const code = params.get("code");
+  if (!code) return fail("failed");
+
   let tokens;
   try {
-    tokens = await exchangeCode(request.nextUrl.search, attempt);
+    tokens = await exchangeCode({ attempt: attempt.attempt, code, state });
   } catch (err) {
-    return fail(classifyOidcError(err));
+    // state 不符、attempt 被篡改/过期、code 被拒都由 service 以 400 回报：让用户重新发起登录
+    const kind = err instanceof OidcServiceError ? err.kind : "unavailable";
+    return fail(kind === "bad_request" ? "request_expired" : kind === "rejected" ? "failed" : "idp_unavailable");
   }
 
   const store = getSessionStore();

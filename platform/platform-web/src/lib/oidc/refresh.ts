@@ -1,8 +1,7 @@
 import "server-only";
-import * as oidc from "openid-client";
 import { expireSession } from "@/lib/session/expire";
 import { getSessionStore, type PlatformSession } from "@/lib/session/store";
-import { refreshTokens } from "./client";
+import { OidcServiceError, refreshTokens } from "@/lib/service-client/oidc";
 
 /** 访问令牌剩余不足此时长即续期（R5） */
 export const REFRESH_SKEW_MS = 30_000;
@@ -10,7 +9,7 @@ export const REFRESH_SKEW_MS = 30_000;
 export type EnsureResult =
   | { status: "ok"; session: PlatformSession }
   | { status: "rejected" } // 续期被拒，会话已销毁
-  | { status: "unavailable" }; // Keycloak 暂不可达，会话保留
+  | { status: "unavailable" }; // service/IdP 暂不可达，会话保留
 
 const KEY = Symbol.for("platform-web.refresh-inflight");
 const inflight = () => {
@@ -33,7 +32,7 @@ async function refresh(session: PlatformSession, now: number): Promise<EnsureRes
     });
     return updated ? { status: "ok", session: updated } : { status: "rejected" };
   } catch (err) {
-    if (err instanceof oidc.ResponseBodyError && err.error === "invalid_grant") {
+    if (err instanceof OidcServiceError && err.kind === "rejected") {
       await expireSession(session, "refresh_rejected");
       return { status: "rejected" };
     }

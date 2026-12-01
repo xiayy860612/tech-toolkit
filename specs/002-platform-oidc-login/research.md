@@ -2,6 +2,8 @@
 
 每项按"决定 / 理由 / 备选"记录。无遗留 NEEDS CLARIFICATION；R7 有一项需在 Keycloak 侧确认（不阻塞设计）。
 
+> **2026-12-01 变更（R10）**：OIDC 密钥与登录协议细节迁入 platform-service，见文末 R10；下文 R1 中"web 是 OIDC 机密客户端"、R7 中"secret 写入 `PLATFORM_OIDC_CLIENT_SECRET`（web）"均以 R10 为准。
+
 ## R1 架构：platform-web 是 BFF，platform-service 是业务服务
 
 - **决定**：
@@ -69,3 +71,14 @@
   - platform-service：用本地 JWKS 签发测试令牌，覆盖合法、过期、错误 `iss`、错误 `azp`、签名错误、缺失令牌；验证 401 的 RFC 9457 输出；日志不含令牌。
   - 覆盖率：两个子项目均 ≥ 90%（行覆盖率）。
 - **理由**：测试先行；既有快速单元测试，又有一次真实调用链验证，避免"只在模拟里通过"。
+
+## R10 OIDC 密钥与登录协议迁入 platform-service（2026-12-01 变更）
+
+- **决定**：
+  - client secret、client-id、issuer、回跳地址白名单只配置在 platform-service（环境变量）；platform-web 不再有任何 OIDC 配置（FR-022）。
+  - platform-service 提供匿名接口：`POST /api/v1/oidc/login`（返回授权 URL + 加密 attempt）、`/token`（授权码换令牌）、`/refresh`（续期）（FR-023）。
+  - state、nonce、PKCE verifier 由 service 生成，封进 attempt（AES-256-GCM，带 TTL，密钥由 client secret 派生，不新增 secret）；web 只把 attempt 放进 cookie 并在回调时原样回传。service 保持无状态、无数据库（FR-024）。
+  - web 的会话 cookie 密钥不再依赖 client secret；若现状依赖，则改用 web 独立配置项（实现时核对）。
+- **理由**：secret 只在一处维护；web 变为纯 BFF，无密码学与协议细节；service 无状态约定不变。
+- **备选**：A) web 生成 state/PKCE、service 仅拼 URL——web 需新增专用 cookie 密钥，service 需信任 web 传入的 nonce/verifier；B) service 服务端保存登录请求——需引入存储，与无状态冲突。均不选。
+- **风险**：新接口匿名可调用（token/refresh 本身需有效 code+attempt 或 refresh token），service 必须仅内网可达；如需再加固，另加 service-to-service 鉴权。service 角色由"纯资源服务器"变为"资源服务器 + OIDC 机密客户端"，`docs/` 中对应表述在 T106 同步。

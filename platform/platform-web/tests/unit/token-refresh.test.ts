@@ -5,12 +5,10 @@ import { NextRequest } from "next/server";
 import { cookies, headers } from "next/headers";
 import { GET as apiMe } from "@/app/api/me/route";
 import { ensureFreshToken } from "@/lib/oidc/refresh";
-import { resetOidcConfigCache } from "@/lib/oidc/client";
 import { requireSession } from "@/lib/session/current";
 import { SESSION_COOKIE } from "@/lib/session/cookie";
 import { getSessionStore } from "@/lib/session/store";
-import { createKeycloakStub, ISSUER } from "../support/msw/keycloak";
-import { ME, SERVICE_URL } from "../support/msw/service";
+import { ME, SERVICE_URL, createOidcStub } from "../support/msw/service";
 
 jest.mock("next/headers", () => ({ cookies: jest.fn(), headers: jest.fn() }));
 jest.mock("next/navigation", () => ({
@@ -19,27 +17,25 @@ jest.mock("next/navigation", () => ({
   },
 }));
 
-let kc: Awaited<ReturnType<typeof createKeycloakStub>>;
+const kc = createOidcStub();
 let seenAuth: string[] = [];
 const server = setupServer();
 const baseHandlers = () => [
-  ...kc.handlers,
+  ...(kc.handlers as never[]),
   http.get(`${SERVICE_URL}/api/v1/me`, ({ request }) => {
     seenAuth.push(request.headers.get("authorization") ?? "");
     return HttpResponse.json(ME);
   }),
 ];
-beforeAll(async () => {
-  kc = await createKeycloakStub();
+beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });
 });
 beforeEach(() => {
   server.resetHandlers(...baseHandlers());
   kc.mode = "ok";
-  kc.tokenRequests = [];
+  kc.refreshRequests = [];
   kc.refreshTokens.add("rt-old");
   seenAuth = [];
-  resetOidcConfigCache();
   jest.spyOn(console, "info").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -60,16 +56,15 @@ describe("ensureFreshToken", () => {
     const s = await create(31_000);
     const r = await ensureFreshToken(s);
     expect(r.status).toBe("ok");
-    expect(kc.tokenRequests).toHaveLength(0);
+    expect(kc.refreshRequests).toHaveLength(0);
   });
 
   it("访问令牌 30 秒内将过期：用 refresh token 续期并更新会话（含新 refresh token）", async () => {
     const s = await create(30_000);
     const r = await ensureFreshToken(s);
     expect(r.status).toBe("ok");
-    expect(kc.tokenRequests).toHaveLength(1);
-    expect(kc.tokenRequests[0].get("grant_type")).toBe("refresh_token");
-    expect(kc.tokenRequests[0].get("refresh_token")).toBe("rt-old");
+    expect(kc.refreshRequests).toHaveLength(1);
+    expect(kc.refreshRequests[0]).toEqual({ refreshToken: "rt-old" });
     const stored = (await getSessionStore().get(s.id))!;
     expect(stored.accessToken).not.toBe("at-old");
     expect(stored.refreshToken).toMatch(/^rt-\d+$/);
@@ -79,9 +74,7 @@ describe("ensureFreshToken", () => {
 
   it("续期响应未返回新 refresh token 时保留旧值", async () => {
     server.use(
-      http.post(`${ISSUER}/protocol/openid-connect/token`, () =>
-        HttpResponse.json({ access_token: "at-new", token_type: "Bearer", expires_in: 300 }),
-      ),
+      http.post(`${SERVICE_URL}/api/v1/oidc/refresh`, () => HttpResponse.json({ accessToken: "at-new", expiresIn: 300 })),
     );
     const s = await create(1_000);
     await ensureFreshToken(s);
@@ -90,8 +83,8 @@ describe("ensureFreshToken", () => {
     expect(stored.refreshToken).toBe("rt-old");
   });
 
-  it("invalid_grant → rejected，会话销毁并记录 session_expired(refresh_rejected)", async () => {
-    kc.mode = "invalid_grant";
+  it("service 返回 401（refresh token 被拒）→ rejected，会话销毁并记录 session_expired(refresh_rejected)", async () => {
+    kc.mode = "rejected";
     const s = await create(1_000);
     expect(await ensureFreshToken(s)).toEqual({ status: "rejected" });
     expect(await getSessionStore().get(s.id)).toBeNull();
@@ -105,7 +98,7 @@ describe("ensureFreshToken", () => {
     expect(await getSessionStore().get(s.id)).toBeNull();
   });
 
-  it("Keycloak 不可达 → unavailable，会话保留；恢复后下一次正常（SC-011）", async () => {
+  it("service 不可达 → unavailable，会话保留；恢复后下一次正常（SC-011）", async () => {
     kc.mode = "down";
     const s = await create(1_000);
     expect(await ensureFreshToken(s)).toEqual({ status: "unavailable" });
@@ -114,7 +107,7 @@ describe("ensureFreshToken", () => {
     expect((await ensureFreshToken((await getSessionStore().get(s.id))!)).status).toBe("ok");
   });
 
-  it("Keycloak 5xx → unavailable，会话保留", async () => {
+  it("service 5xx → unavailable，会话保留", async () => {
     kc.mode = "server_error";
     const s = await create(1_000);
     expect(await ensureFreshToken(s)).toEqual({ status: "unavailable" });
@@ -124,7 +117,7 @@ describe("ensureFreshToken", () => {
   it("同一会话并发请求只续期一次，其余等待其结果", async () => {
     const s = await create(1_000);
     const [a, b, c] = await Promise.all([ensureFreshToken(s), ensureFreshToken(s), ensureFreshToken(s)]);
-    expect(kc.tokenRequests).toHaveLength(1);
+    expect(kc.refreshRequests).toHaveLength(1);
     expect([a.status, b.status, c.status]).toEqual(["ok", "ok", "ok"]);
   });
 });
@@ -143,7 +136,7 @@ describe("续期接入 /api/me 与页面守卫", () => {
   });
 
   it("续期被拒 → 401 session_expired，会话销毁，不再调用 service", async () => {
-    kc.mode = "invalid_grant";
+    kc.mode = "rejected";
     const s = await create(5_000);
     const res = await callMe(s.id);
     expect(res.status).toBe(401);
@@ -152,7 +145,7 @@ describe("续期接入 /api/me 与页面守卫", () => {
     expect(seenAuth).toHaveLength(0);
   });
 
-  it("Keycloak 不可达 → 503 service_unavailable，会话保留；恢复后正常", async () => {
+  it("service 不可达 → 503 service_unavailable，会话保留；恢复后正常", async () => {
     kc.mode = "down";
     const s = await create(5_000);
     const res = await callMe(s.id);
@@ -175,14 +168,14 @@ describe("续期接入 /api/me 与页面守卫", () => {
   });
 
   it("页面守卫：续期被拒 → 302 /login?returnTo=…", async () => {
-    kc.mode = "invalid_grant";
+    kc.mode = "rejected";
     const s = await create(5_000);
     (cookies as jest.Mock).mockResolvedValue({ get: () => ({ value: s.id }) });
     (headers as jest.Mock).mockResolvedValue(new Headers({ "x-pathname": "/users" }));
     await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT /login?returnTo=%2Fusers");
   });
 
-  it("页面守卫：Keycloak 暂不可达时不踢人，仍渲染（由前端 503 提示重试）", async () => {
+  it("页面守卫：service/IdP 暂不可达时不踢人，仍渲染（由前端 503 提示重试）", async () => {
     kc.mode = "down";
     const s = await create(5_000);
     (cookies as jest.Mock).mockResolvedValue({ get: () => ({ value: s.id }) });

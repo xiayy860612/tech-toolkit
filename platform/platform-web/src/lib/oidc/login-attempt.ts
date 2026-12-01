@@ -1,40 +1,36 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { PlatformConfig } from "@/lib/config";
+import { sanitizeReturnTo } from "@/lib/security/return-to";
 
 export const LOGIN_ATTEMPT_COOKIE = "platform_login";
 export const LOGIN_ATTEMPT_TTL_MS = 10 * 60_000;
 
-/** 用户被引导到 Keycloak 期间的一次性状态（data-model.md） */
+/**
+ * 用户被引导到 IdP 期间的一次性状态（data-model.md）。state/nonce/PKCE 在 platform-service 内，
+ * 已被加密进 `attempt`（不透明字符串），web 只保存并在回调时原样回传，自己没有密钥、也不解密。
+ */
 export interface LoginAttempt {
-  state: string;
-  nonce: string;
-  codeVerifier: string;
+  attempt: string;
   returnTo: string;
   createdAt: string;
 }
 
-const key = (secret: string) => createHash("sha256").update(`platform-login-attempt:${secret}`).digest();
-
-/** AES-256-GCM 封装：cookie 里的 codeVerifier 不以明文出现，也无法被篡改 */
-export function sealAttempt(attempt: LoginAttempt, secret: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key(secret), iv);
-  const ct = Buffer.concat([cipher.update(JSON.stringify(attempt), "utf8"), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), ct]).toString("base64url");
+/** 编码为 cookie 值（base64url JSON）；cookie 为 HttpOnly，returnTo 读取时会再次校验 */
+export function sealAttempt(attempt: LoginAttempt): string {
+  return Buffer.from(JSON.stringify(attempt), "utf8").toString("base64url");
 }
 
-/** 解封并校验；缺失、篡改、密钥不符、超过 10 分钟都返回 null */
-export function openAttempt(value: string | undefined, secret: string, now = Date.now()): LoginAttempt | null {
+/** 解析并校验；缺失、结构不符、超过 10 分钟都返回 null。returnTo 总是重新过一遍 sanitizeReturnTo */
+export function openAttempt(value: string | undefined, now = Date.now()): LoginAttempt | null {
   if (!value) return null;
   try {
-    const raw = Buffer.from(value, "base64url");
-    if (raw.length < 29) return null;
-    const decipher = createDecipheriv("aes-256-gcm", key(secret), raw.subarray(0, 12));
-    decipher.setAuthTag(raw.subarray(12, 28));
-    const json = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
-    const attempt = JSON.parse(json) as LoginAttempt;
-    return now - Date.parse(attempt.createdAt) > LOGIN_ATTEMPT_TTL_MS ? null : attempt;
+    const raw: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (typeof raw !== "object" || raw === null) return null;
+    const { attempt, returnTo, createdAt } = raw as Record<string, unknown>;
+    if (typeof attempt !== "string" || !attempt || typeof createdAt !== "string") return null;
+    const created = Date.parse(createdAt);
+    if (Number.isNaN(created) || now - created > LOGIN_ATTEMPT_TTL_MS) return null;
+    return { attempt, returnTo: sanitizeReturnTo(typeof returnTo === "string" ? returnTo : null), createdAt };
   } catch {
     return null;
   }

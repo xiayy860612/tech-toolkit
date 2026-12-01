@@ -5,13 +5,19 @@ spring:
 server:
   port: 8080
 
-# Required (startup fails if either is missing/blank):
-#   PLATFORM_OIDC_ISSUER_URI        e.g. https://oidc.s2u2m.com/realms/master
-#   PLATFORM_OIDC_AUTHORIZED_PARTY  e.g. s2u2m-platform
+# Required (startup fails if any is missing/blank):
+#   PLATFORM_OIDC_ISSUER_URI                       e.g. https://oidc.s2u2m.com/realms/s2u2m
+#   PLATFORM_OIDC_AUTHORIZED_PARTY                 e.g. s2u2m-platform (also the OIDC client id)
+#   PLATFORM_OIDC_CLIENT_SECRET                    OIDC client secret (only this service holds it)
+#   PLATFORM_OIDC_ALLOWED_REDIRECT_URIS            comma-separated login callback URIs
+#   PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS comma-separated post-logout URIs
 platform:
   oidc:
     issuer-uri: ${PLATFORM_OIDC_ISSUER_URI:}
     authorized-party: ${PLATFORM_OIDC_AUTHORIZED_PARTY:}
+    client-secret: ${PLATFORM_OIDC_CLIENT_SECRET:}
+    allowed-redirect-uris: ${PLATFORM_OIDC_ALLOWED_REDIRECT_URIS:}
+    allowed-post-logout-redirect-uris: ${PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS:}
 
 management:
   endpoints:

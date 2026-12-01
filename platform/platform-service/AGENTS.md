@@ -1,6 +1,6 @@
 # AGENTS — platform-service
 
-Platform 管理后台的业务服务，**无状态 OAuth 2.0 资源服务器**。**先读仓库根目录 [`AGENTS.md`](../../AGENTS.md)**（测试先行、覆盖率、最小改动），再读本文件。规格在 [`specs/002-platform-oidc-login/`](../../specs/002-platform-oidc-login/)：`spec.md`、`plan.md`、`research.md`（R1/R3/R5/R7/R8/R9）、`data-model.md`、`contracts/platform-service-api.yaml`、`tasks.md`。
+Platform 管理后台的业务服务，**无状态 OAuth 2.0 资源服务器 + OIDC 机密客户端**（client secret 只在本服务维护，2026-12-01 起，见 specs R10）。**先读仓库根目录 [`AGENTS.md`](../../AGENTS.md)**（测试先行、覆盖率、最小改动），再读本文件。规格在 [`specs/002-platform-oidc-login/`](../../specs/002-platform-oidc-login/)：`spec.md`、`plan.md`、`research.md`（R1/R3/R5/R7/R8/R9）、`data-model.md`、`contracts/platform-service-api.yaml`、`tasks.md`。
 
 ## 技术栈与目录
 
@@ -14,6 +14,7 @@ platform/platform-service/
     ├── main/java/tech/toolkit/platform/
     │   ├── PlatformServiceApplication.java
     │   ├── config/   # PlatformProperties、SecurityConfig（资源服务器、401 problem+json）、PlatformJwtValidators（iss / exp,nbf / azp）、LazyJwtDecoder
+    │   ├── oidc/     # 匿名 /api/v1/oidc/{login,token,refresh,logout-url}：OidcController、OidcClientService、AttemptSealer（AES-GCM 加密 attempt）、HttpIdpClient（discovery/token/id_token 校验）
     │   ├── user/     # GET /api/v1/me：MeController、MeResponse（displayName、initial 规则）
     │   └── audit/    # TokenRejectedListener、TokenRejectionReason（拒绝原因枚举，只记原因不记令牌）
     ├── main/resources/application.yml
@@ -36,7 +37,7 @@ cd platform/platform-service
 mvn spotless:apply     # 格式化（google-java-format）
 mvn test               # 单元 + 切片 / 上下文测试（不连真实 Keycloak）
 mvn verify             # 测试 + 覆盖率门禁（行覆盖率 ≥ 90%）+ 格式检查（spotless:check）
-PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... mvn spring-boot:run   # 本地启动，默认端口 8080
+PLATFORM_OIDC_ISSUER_URI=... PLATFORM_OIDC_AUTHORIZED_PARTY=... PLATFORM_OIDC_CLIENT_SECRET=... PLATFORM_OIDC_ALLOWED_REDIRECT_URIS=... PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS=... mvn spring-boot:run   # 本地启动，默认端口 8080
 ```
 
 ## Docker
@@ -49,12 +50,15 @@ docker build -t platform-service .
 docker run --rm -p 8080:8080 \
   -e PLATFORM_OIDC_ISSUER_URI=https://oidc.s2u2m.com/realms/s2u2m \
   -e PLATFORM_OIDC_AUTHORIZED_PARTY=s2u2m-platform \
+  -e PLATFORM_OIDC_CLIENT_SECRET="$PLATFORM_OIDC_CLIENT_SECRET" \
+  -e PLATFORM_OIDC_ALLOWED_REDIRECT_URIS=https://platform.example.com/auth/callback \
+  -e PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS=https://platform.example.com/ \
   platform-service
 ```
 
-- 两个环境变量必填，缺失则容器启动失败（健康检查随之不通过）。
+- 五个 `PLATFORM_OIDC_*` 环境变量必填，缺失则容器启动失败（健康检查随之不通过）。
 - 只在内网被 platform-web 访问；不要把 8080 暴露到公网。
-- 镜像里没有任何秘密，也不应通过 `-e` 传入令牌。
+- 镜像里没有任何秘密；client secret 由部署环境注入，不得写入镜像或仓库。
 
 ## 测试与覆盖率
 
@@ -71,7 +75,10 @@ docker run --rm -p 8080:8080 \
 | 变量 | 含义 | 生产值示例 |
 |---|---|---|
 | `PLATFORM_OIDC_ISSUER_URI` | 唯一接受的 `iss`，同时用于发现 JWKS | `https://oidc.s2u2m.com/realms/s2u2m` |
-| `PLATFORM_OIDC_AUTHORIZED_PARTY` | 唯一接受的 `azp`（申请令牌的客户端） | `s2u2m-platform` |
+| `PLATFORM_OIDC_AUTHORIZED_PARTY` | 唯一接受的 `azp`，同时是本服务使用的 OIDC client id | `s2u2m-platform` |
+| `PLATFORM_OIDC_CLIENT_SECRET` | OIDC 客户端密钥（只在本服务，不入库、不进日志） | 部署环境注入 |
+| `PLATFORM_OIDC_ALLOWED_REDIRECT_URIS` | 登录回跳地址白名单（逗号分隔，精确匹配） | `https://platform.example.com/auth/callback` |
+| `PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS` | 退出后回跳白名单（逗号分隔，精确匹配） | `https://platform.example.com/` |
 
 任一缺失或为空，服务启动失败。不得把真实值、令牌写入仓库或日志。
 
@@ -81,7 +88,7 @@ docker run --rm -p 8080:8080 \
 - **无授权/角色检查**：该 realm（`s2u2m`）的任何用户只要通过 Platform 客户端登录就能通过校验；暂无角色检查（以后可在令牌 claim 上做授权）。
 - **会话结束的发现延迟**：本服务无状态，只看令牌签名与有效期。Keycloak 侧会话结束或用户被禁用后，已签发的访问令牌在过期前仍有效（延迟最长为访问令牌有效期，research R5）；及时发现会话结束由 platform-web 负责（刷新失败 / 401 后回到登录页）。
 - **`LazyJwtDecoder`**：首次收到令牌时才向 issuer 发现 JWKS 并建 decoder，启动不依赖 Keycloak 可达；发现失败**不缓存**（异常向上抛出，下个请求重试），成功后复用；之后 JWKS 由 Spring 缓存并按需刷新。issuer 不可达时请求得到服务端错误而非通过。
-- **仅内网可达**，不被浏览器直接调用。
+- **仅内网可达**，不被浏览器直接调用。`/api/v1/oidc/**` 匿名可调用（token/refresh 本身需有效 code+attempt 或 refresh token），一旦暴露公网即成为公开的令牌代理，部署时必须隔离。
 
 ## 日志卫生（SC-007、FR-021）
 

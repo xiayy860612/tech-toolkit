@@ -6,7 +6,7 @@
 
 ```text
 浏览器 ──(同源，HttpOnly 会话 cookie)──▶ platform-web（Next.js：界面 + BFF）
-                                              │  ├─ OIDC 机密客户端 ──▶ Keycloak（realm s2u2m）
+                                              │  ├─ /api/v1/oidc/*（匿名，内网）──▶ platform-service（OIDC 机密客户端，持有 client secret）──▶ Keycloak（realm s2u2m）
                                               │  └─ Bearer <访问令牌> ──▶ platform-service（资源服务器）
                                               │                                  └─ 校验令牌（JWKS、iss、exp、azp）
 ```
@@ -16,7 +16,7 @@
 
 ## platform-web
 
-Next.js 15（App Router）、React 19、Tailwind CSS 4、shadcn/ui 风格组件、`openid-client`。目录与命令见 `platform/platform-web/AGENTS.md`。
+Next.js 15（App Router）、React 19、Tailwind CSS 4、shadcn/ui 风格组件。不再依赖 `openid-client`，也不持有任何 OIDC 配置。目录与命令见 `platform/platform-web/AGENTS.md`。
 
 | 模块（`src/`） | 职责 |
 |---|---|
@@ -27,7 +27,7 @@ Next.js 15（App Router）、React 19、Tailwind CSS 4、shadcn/ui 风格组件�
 | `app/(shell)/` | 受保护页面（首页、404、兜底）；`layout.tsx` 守卫无会话时重定向到 `/login?returnTo=…` |
 | `middleware.ts` | 把原始路径写入 `x-pathname`（覆盖客户端同名头），供守卫构造 `returnTo` |
 | `lib/session/` | `SessionStore` 窄接口与内存实现；`enforce.ts` 统一入口（绝对期、空闲期、记活动、续期）；`expire.ts` 失效的唯一出口并写审计 |
-| `lib/oidc/` | OIDC 客户端、LoginAttempt cookie（AES-256-GCM 封装，密钥由 client secret 派生）、续期（`refresh.ts`，同一会话只有一次进行中的续期）、退出地址 |
+| `lib/oidc/` | 经 `service-client/oidc.ts` 调 platform-service 的 OIDC 接口、LoginAttempt cookie（只存 service 返回的不透明 attempt 与 returnTo，web 无密钥）、续期（`refresh.ts`，同一会话只有一次进行中的续期）、退出地址 |
 | `lib/service-client/` | 调 platform-service：Bearer 转发、错误映射（401 → 会话失效，网络/5xx → 503）；类型由契约生成 |
 | `lib/security/` | `return-to.ts`（路径校验）、`same-origin.ts` |
 | `lib/audit/` | 结构化审计日志，敏感字段剔除 |
@@ -37,7 +37,7 @@ Next.js 15（App Router）、React 19、Tailwind CSS 4、shadcn/ui 风格组件�
 
 ## 关键流程
 
-**登录**：受保护页面无会话 → `/login?returnTo=…` → 用户点"使用 Keycloak 登录" → `/auth/login`（校验 returnTo，生成 `state`/`nonce`/PKCE，写 LoginAttempt cookie）→ Keycloak → `/auth/callback`（校验 `state`、`nonce`、PKCE，换令牌，销毁 LoginAttempt，新建会话与会话 cookie）→ `returnTo`。
+**登录**：受保护页面无会话 → `/login?returnTo=…` → 用户点"使用 Keycloak 登录" → `/auth/login`（校验 returnTo，调 service `/oidc/login` 取授权 URL 与 attempt，写 LoginAttempt cookie）→ Keycloak → `/auth/callback`（调 service `/oidc/token`，由 service 校验 `state`、`nonce`、PKCE 并换令牌；销毁 LoginAttempt，新建会话与会话 cookie）→ `returnTo`。
 
 **每次请求（受保护页面与 `/api/*`）**：`resolveSession` 先查绝对期（8 小时）与空闲期（30 分钟），失效则销毁会话并写 `session_expired`；再记活动；最后访问令牌 30 秒内将过期则续期。续期被拒（`invalid_grant`）销毁会话；网络错误、5xx 等保留会话并返回 `unavailable`（`/api/me` 为 503）。
 
@@ -45,7 +45,7 @@ Next.js 15（App Router）、React 19、Tailwind CSS 4、shadcn/ui 风格组件�
 
 ## platform-service
 
-Spring Boot 4.1、Spring Security 7（`oauth2-resource-server`）、Java 21。无状态，无会话、cookie、CSRF。
+Spring Boot 4.1、Spring Security 7（`oauth2-resource-server`）、Java 21。无状态，无会话、cookie、CSRF。同时是 OIDC 机密客户端（2026-12-01 起）：`oidc` 包提供匿名接口 `/api/v1/oidc/{login,token,refresh,logout-url}`；state/nonce/PKCE 由 service 生成并封入 AES-256-GCM 的 attempt（密钥由 client secret 派生，带 10 分钟有效期），回跳与退出后回跳地址走精确匹配白名单。这些接口只能在内网暴露。
 
 | 包（`tech.toolkit.platform`） | 职责 |
 |---|---|
@@ -66,11 +66,11 @@ Spring Boot 4.1、Spring Security 7（`oauth2-resource-server`）、Java 21。�
 | 会话固定 | 登录成功新建会话 id（≥128 位随机） |
 | 令牌受众 | service 校验 `iss`、签名、`exp`、`azp`（见限制） |
 | 日志泄露 | 审计只含事件、用户标识、原因、时间、请求 id；日志卫生测试覆盖 |
-| 机密入库 | client secret 只来自环境变量；`.env.local` 被 git 忽略；`security:check` 脚本复核浏览器包与仓库 |
+| 机密入库 | client secret 只在 platform-service 的环境变量，platform-web 不持有；`.env.local` 被 git 忽略；`security:check` 脚本复核浏览器包与仓库 |
 
 ## 配置
 
-platform-web：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_CLIENT_ID`、`PLATFORM_OIDC_CLIENT_SECRET`（必填）、`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`、`PLATFORM_SESSION_IDLE`（默认 30m）、`PLATFORM_SESSION_ABSOLUTE`（默认 8h）。platform-service：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_AUTHORIZED_PARTY`。均见各子项目 `.env.example`（只放占位值）。
+platform-web：`PLATFORM_BASE_URL`、`PLATFORM_SERVICE_URL`、`PLATFORM_SESSION_IDLE`（默认 30m）、`PLATFORM_SESSION_ABSOLUTE`（默认 8h）。platform-service：`PLATFORM_OIDC_ISSUER_URI`、`PLATFORM_OIDC_AUTHORIZED_PARTY`（同时是 client id）、`PLATFORM_OIDC_CLIENT_SECRET`、`PLATFORM_OIDC_ALLOWED_REDIRECT_URIS`、`PLATFORM_OIDC_ALLOWED_POST_LOGOUT_REDIRECT_URIS`（均必填）。均见各子项目 `.env.example`（只放占位值）。
 
 Keycloak 侧：客户端 `s2u2m-platform` 为机密客户端并要求 PKCE（S256）；Valid redirect URIs 含 `{PLATFORM_BASE_URL}/auth/callback`，Valid post logout redirect URIs 含 `{PLATFORM_BASE_URL}/`。
 

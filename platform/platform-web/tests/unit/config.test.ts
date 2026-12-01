@@ -1,25 +1,20 @@
 /** @jest-environment node */
 import { getConfig, loadConfig, parseDuration } from "@/lib/config";
 
-const base = {
-  PLATFORM_OIDC_ISSUER_URI: "https://kc.example.com/realms/r",
-  PLATFORM_OIDC_CLIENT_SECRET: "s3cret",
-};
+const base = {};
 
 describe("loadConfig", () => {
-  it("缺少 PLATFORM_OIDC_CLIENT_SECRET 时抛错", () => {
-    expect(() => loadConfig({ PLATFORM_OIDC_ISSUER_URI: base.PLATFORM_OIDC_ISSUER_URI })).toThrow(
-      /PLATFORM_OIDC_CLIENT_SECRET/,
-    );
-  });
-
-  it("空白 secret 视为缺失", () => {
-    expect(() => loadConfig({ ...base, PLATFORM_OIDC_CLIENT_SECRET: "  " })).toThrow();
+  it("web 不需要、也不读取任何 OIDC 配置（secret 只在 platform-service）", () => {
+    const c = loadConfig({
+      PLATFORM_OIDC_ISSUER_URI: "https://kc.example.com/realms/r",
+      PLATFORM_OIDC_CLIENT_SECRET: "s3cret",
+    });
+    expect(c).not.toHaveProperty("oidc");
+    expect(JSON.stringify(c)).not.toContain("s3cret");
   });
 
   it("使用默认值并解析 30m / 8h", () => {
     const c = loadConfig(base);
-    expect(c.oidc.clientId).toBe("s2u2m-platform");
     expect(c.sessionIdleMs).toBe(30 * 60_000);
     expect(c.sessionAbsoluteMs).toBe(8 * 3_600_000);
     expect(c.baseUrl).toBe("http://localhost:3000");
@@ -60,7 +55,7 @@ describe("parseDuration", () => {
 describe("getConfig", () => {
   it("读取 process.env 并缓存", () => {
     const a = getConfig();
-    expect(a.oidc.clientSecret).toBe(process.env.PLATFORM_OIDC_CLIENT_SECRET);
+    expect(a.serviceUrl).toBe(process.env.PLATFORM_SERVICE_URL);
     expect(getConfig()).toBe(a);
   });
 });
