@@ -8,7 +8,10 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
+import tech.toolkit.controlplane.tenantmanager.authserver.ActiveUserSessionFilter;
+import tech.toolkit.controlplane.tenantmanager.identity.UserService;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
@@ -16,12 +19,14 @@ class SecurityConfig {
   /** OAuth2 / OIDC endpoints. Browser requests that need a user are sent to the login page. */
   @Bean
   @Order(1)
-  SecurityFilterChain authorizationServerChain(HttpSecurity http) throws Exception {
+  SecurityFilterChain authorizationServerChain(HttpSecurity http, UserService users)
+      throws Exception {
     http.oauth2AuthorizationServer(
         authorizationServer -> {
           http.securityMatcher(authorizationServer.getEndpointsMatcher());
           authorizationServer.oidc(Customizer.withDefaults());
         });
+    http.addFilterAfter(new ActiveUserSessionFilter(users), SecurityContextHolderFilter.class);
     http.authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated());
     http.exceptionHandling(
         exceptions ->

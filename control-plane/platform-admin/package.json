@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start",
     "e2e": "playwright test",
+    "e2e:integration": "playwright test -c playwright.integration.config.ts",
     "gen:api": "openapi-typescript ../../specs/004-tenant-manager/contracts/tenant-manager-api.yaml -o src/lib/service-client/types.generated.ts",
     "security:check": "bash scripts/security-check.sh"
   },

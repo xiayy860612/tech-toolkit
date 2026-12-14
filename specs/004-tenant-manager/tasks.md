@@ -69,4 +69,4 @@ flowchart LR
 ## P7 归档
 
 - [x] T070 `docs/achieve-specs/tenant-manager.md`、`docs/system-design/tenant-manager.md`；注明与 Keycloak 体系的"密码归属"差异
-- [ ] T071 更新根 `AGENTS.md` 的文档索引；在 `specs/004-tenant-manager/diagrams/` 用 draw.io 导出 `*.drawio.png`（架构、领域模型、登录流程）
+- [x] T071 更新根 `AGENTS.md` 的文档索引；在 `specs/004-tenant-manager/diagrams/` 用 draw.io 导出 `*.drawio.png`（架构、领域模型、登录流程）

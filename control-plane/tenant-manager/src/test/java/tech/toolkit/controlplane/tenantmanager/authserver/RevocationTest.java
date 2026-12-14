@@ -65,6 +65,28 @@ class RevocationTest extends IntegrationTestBase {
   }
 
   @Test
+  void aDisabledUserWithALiveLoginSessionIsSentBackToTheLoginPage() throws Exception {
+    User user = newUser("sso-disabled");
+    OidcFlow flow = new OidcFlow(mvc);
+    flow.login(user.getUsername(), PASSWORD); // leaves an authenticated login session behind
+
+    userService.setStatus(user.getId(), UserStatus.DISABLED);
+
+    String location = flow.authorize().getResponse().getRedirectedUrl();
+    assertThat(location).endsWith("/login").doesNotContain("code=");
+  }
+
+  @Test
+  void anActiveUserWithALiveLoginSessionStillGetsACodeSilently() throws Exception {
+    User user = newUser("sso-active");
+    OidcFlow flow = new OidcFlow(mvc);
+    flow.login(user.getUsername(), PASSWORD);
+
+    String location = flow.authorize().getResponse().getRedirectedUrl();
+    assertThat(location).startsWith(OidcFlow.REDIRECT_URI).contains("code=");
+  }
+
+  @Test
   void clientCanRevokeItsRefreshToken() throws Exception {
     User user = newUser("revoker");
     OidcFlow flow = new OidcFlow(mvc);

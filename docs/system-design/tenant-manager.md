@@ -16,6 +16,10 @@
 
 浏览器只访问 platform-admin；只有登录页（密码输入）由 tenant-manager 直接提供。
 
+![架构](../../specs/004-tenant-manager/diagrams/architecture.drawio.png)
+
+登录流程与领域模型见 [`login-flow`](../../specs/004-tenant-manager/diagrams/login-flow.drawio.png)、[`domain-model`](../../specs/004-tenant-manager/diagrams/domain-model.drawio.png)（draw.io 源已内嵌在 PNG 中，用 draw.io 直接打开即可编辑）。
+
 ## 后端结构
 
 Java 21、Spring Boot 4.1、Spring Security 7、JPA + Flyway、PostgreSQL。
@@ -37,7 +41,7 @@ ArchUnit 守护分层：无包循环；identity 不依赖上层；authserver 不
 
 | 顺序 | 匹配 | 要点 |
 |---|---|---|
-| 1 | SAS 端点（`/oauth2/*`、`/.well-known/*`、`/connect/logout` 等） | OIDC 开启；浏览器请求未登录时跳 `/login` |
+| 1 | SAS 端点（`/oauth2/*`、`/.well-known/*`、`/connect/logout` 等） | OIDC 开启；浏览器请求未登录时跳 `/login`；`ActiveUserSessionFilter` 作废已停用用户的残留登录会话 |
 | 2 | `/api/**` | 无状态、仅 Bearer、CSRF 关闭（无 cookie）；401/403 为 problem+json；`@PreAuthorize("hasAuthority('<Permission>')")` |
 | 3 | 其余 | 表单登录 `/login`（自绘页，带 CSRF 字段），放行 `/login`、`/error`、`/actuator/health` |
 

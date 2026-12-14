@@ -26,6 +26,7 @@ npm run test         # 单元 / 组件测试
 npm run test:cov     # 带覆盖率（行覆盖率 < 90% 则失败）
 npm run build        # 生产构建
 npm run e2e          # Playwright E2E（自动启动假 tenant-manager 与本应用；首次需 `npx playwright install chromium`）
+npm run e2e:integration  # 联调：真实 tenant-manager jar + 一次性 Postgres 容器（需 Docker、Java 21、Maven；见「联调用例」）
 npm run security:check  # 安全自检（需先 build）：server-only、浏览器包无机密、客户端组件不碰令牌、仓库无疑似秘密
 npm run gen:api      # 由 tenant-manager 契约重新生成 src/lib/service-client/types.generated.ts
 ```
@@ -66,7 +67,7 @@ npm run gen:api      # 由 tenant-manager 契约重新生成 src/lib/service-cli
 - 会话与登录尝试存放在**本进程内存**（单实例）：重启或多实例会导致登录失效/回调失败；换共享存储只需替换 `MemorySessionStore` / `AttemptStore`。
 - 角色变更最迟在 access token（5 分钟）过期后体现在令牌 claim，但 API 以库为准，**权限变更对 API 立即生效**；界面入口按登录时 `/me` 的结果在每次页面渲染时重新取，故也基本即时。
 - 授权/退出端点走 `TENANT_MANAGER_ISSUER_URI`、令牌/JWKS/API 走 `TENANT_MANAGER_URL`，路径按 Spring Authorization Server 默认（`/oauth2/*`、`/connect/logout`）硬编码，未做 discovery。
-- 窄屏适配本期不做（桌面 ≥ 1280px，结构弹性，接入点同 platform-web 文档）；E2E 使用假 tenant-manager，**未对真实 tenant-manager + Postgres 做自动化端到端**。
+- 窄屏适配本期不做（桌面 ≥ 1280px，结构弹性，接入点同 platform-web 文档）；默认 `npm run e2e` 使用假 tenant-manager；真实后端的自动化联调见 `npm run e2e:integration`（本地手动运行，尚未接入 CI）。
 - 列表页固定每页 20 条；成员选择器按关键字搜索启用用户（最多 10 条），不支持无限滚动。
 
 ## Docker
@@ -84,3 +85,7 @@ docker run --rm -p 3000:3000 --env-file <含上表变量的本地文件> platfor
 - `npm run e2e` 通过 `playwright.config.ts` 的 `webServer` 启动：假 tenant-manager（`e2e/support/fake-tenant-manager.mjs`，端口 4010：OIDC 端点 + 完整 `/api/v1`，权限矩阵与 409/最后管理员保护与真实服务一致；种子账号 admin/operator/auditor，密码见该文件，仅测试用；`POST /__test/reset`、`/__test/revoke-all` 控制端点；access token 有效期 10 秒以覆盖续期）、`npm run build && next start -p 3100`。无需真实后端，也无需数据库。
 - 用例：`login`（错误凭据、returnTo、cookie 属性、退出）、`admin-flow`（建用户赋角色 → 建租户 → 加成员 → 停用/移除、409 提示、最后管理员保护）、`permissions`（OPERATOR/AUDITOR 界面与越权 403、CSRF、白名单）、`session`（透明续期、授权撤销、用户停用）、`a11y`（axe 无 serious/critical、键盘流程）。
 - 这些脚本**只用于测试**，不得在生产路径引用。
+
+## 联调用例（`e2e-integration/`，真后端）
+
+`npm run e2e:integration`（`playwright.integration.config.ts`）：`globalSetup`（`e2e-integration/support/stack.ts`）启动一次性 `postgres:17-alpine` 容器（端口 55434）、现场生成 RSA 密钥、必要时 `mvn package` 构建 jar（`IT_REBUILD=1` 强制重建）并以 8082 启动真实 tenant-manager，前端用 3101；结束时清理容器与进程。所有密钥与口令为本次运行临时值。用例：`login`（统一错误提示、邮箱登录、cookie 属性与无令牌、退出后需重新登录、账号锁定）、`admin-flow`（建用户/租户/成员与 409 规则、最后管理员保护）、`permissions`（OPERATOR/AUDITOR/无角色的界面与 403、CSRF）、`session`（停用用户会话立即失效且不可重新登录、重置密码后旧密码失效）。`IT_SLOW=1` 另跑 5 分钟以上的 access token 透明续期用例。

@@ -2,7 +2,7 @@
 
 **Feature Branch**: `claude/tenant-manager-implementation-f87a26`（spec 目录 `004-tenant-manager`）
 **Created**: 2026-12-14
-**Status**: 已实现并归档（2026-12-14）；前端已手工对真实 tenant-manager 联调通过（自动化 e2e 仍用假后端）
+**Status**: 已实现并归档（2026-12-14）；前端已对真实 tenant-manager + Postgres 联调通过（`npm run e2e:integration`；默认 `npm run e2e` 仍用假后端）
 **依据**: 调研文档《主流 SaaS 平台架构设计调研》的「控制面分四层」——领域服务层的租户目录、身份；租户基础服务的授权（平台角色）。
 
 ## 范围

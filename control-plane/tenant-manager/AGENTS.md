@@ -24,6 +24,7 @@ control-plane/tenant-manager/
 设计要点：
 
 - 访问令牌 5 分钟；refresh token 与授权存 Postgres。停用用户、重置密码、移除角色会删除该用户全部授权；API 每次请求从库里确认用户 ACTIVE 并取当前角色，**不信任令牌里的 `platform_roles`**。
+- 授权服务器链上的 `ActiveUserSessionFilter`：登录会话里的用户若已被停用/删除，会话被作废，请求回到登录页（否则被停用的用户能凭残留的 SSO 会话静默拿到新授权码）。
 - 登录接受用户名或邮箱，失败一律同一响应；连续失败超阈值锁定（默认 5 次 / 15 分钟）。
 - 至少保留一个启用的 PLATFORM_ADMIN（事务级 advisory lock，含并发测试）。
 - 日志：绝不记密码、哈希、令牌、client secret、密钥。**生产不要为 `org.springframework.security` 开 DEBUG/TRACE**（框架会在其中打印一次性授权码与 session id）。
