@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: tenant-manager
+  datasource:
+    url: ${TENANT_MANAGER_DB_URL:}
+    username: ${TENANT_MANAGER_DB_USER:}
+    password: ${TENANT_MANAGER_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+tenant-manager:
+  issuer-uri: ${TENANT_MANAGER_ISSUER_URI:}
+  jwk:
+    private-pem: ${TENANT_MANAGER_JWK_PRIVATE_PEM:}
+    public-pem: ${TENANT_MANAGER_JWK_PUBLIC_PEM:}
+  client:
+    id: ${TENANT_MANAGER_CLIENT_ID:platform-admin}
+    secret: ${TENANT_MANAGER_CLIENT_SECRET:}
+    redirect-uris: ${TENANT_MANAGER_ALLOWED_REDIRECT_URIS:}
+    post-logout-redirect-uris: ${TENANT_MANAGER_POST_LOGOUT_REDIRECT_URIS:}
+  bootstrap:
+    admin:
+      username: ${TENANT_MANAGER_BOOTSTRAP_ADMIN_USERNAME:}
+      email: ${TENANT_MANAGER_BOOTSTRAP_ADMIN_EMAIL:}
+      password: ${TENANT_MANAGER_BOOTSTRAP_ADMIN_PASSWORD:}
+  login:
+    max-failures: 5
+    lock-duration: 15m
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never

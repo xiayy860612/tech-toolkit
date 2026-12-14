@@ -1,0 +1,21 @@
+# 本地开发用 Postgres（仅本地，不用于生产）。
+# 用法：cp .env.example .env && docker compose up -d
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    environment:
+      POSTGRES_DB: ${TENANT_MANAGER_DB_NAME:-tenant_manager}
+      POSTGRES_USER: ${TENANT_MANAGER_DB_USER:?set in .env}
+      POSTGRES_PASSWORD: ${TENANT_MANAGER_DB_PASSWORD:?set in .env}
+    ports:
+      - "${TENANT_MANAGER_DB_PORT:-5433}:5432"
+    volumes:
+      - tenant-manager-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tenant-manager-pgdata:

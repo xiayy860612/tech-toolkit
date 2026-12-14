@@ -1,0 +1,12 @@
+# 构建产物与本地文件不进入构建上下文
+target/
+.idea/
+*.iml
+.git/
+.gitignore
+# 秘密与本地环境文件绝不进入镜像
+.env
+.env.*
+!.env.example
+*.pem
+*.key
